@@ -2,6 +2,7 @@ import { net, protocol } from 'electron'
 import { existsSync } from 'fs'
 import { pathToFileURL } from 'url'
 import type { Db } from './db/db'
+import { faceCrop } from './faceCrop'
 import { resolveMediaUrl, type ProbeTokens } from './mediaUrl'
 import { makeFullRes } from './thumbs/render'
 
@@ -13,6 +14,11 @@ export function registerSchemePrivileges(): void {
 
 export function handlePicxProtocol(db: Db, userData: string, tokens: ProbeTokens): void {
   protocol.handle('picx', async (req) => {
+    const face = /^picx:\/\/face\/(\d+)/.exec(req.url)
+    if (face) {
+      const jpg = await faceCrop(db, userData, Number(face[1]))
+      return jpg ? new Response(new Uint8Array(jpg), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-cache' } }) : new Response('Not found', { status: 404 })
+    }
     const resolved = resolveMediaUrl(db, userData, req.url, tokens)
     if (!resolved) return new Response('Not found', { status: 404 })
     let r: { file: string; mime: string } = resolved

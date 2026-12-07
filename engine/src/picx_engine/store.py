@@ -8,6 +8,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import ENGINE_MODEL_VERSION
+from .faces import FACE_VERSION, FoundFace
 from .grouping import PRESETS, Item
 from .scoring import Ranked, Signals
 
@@ -118,6 +119,43 @@ class Store:
             " AND m.status != 'missing' AND m.kind = 'photo'",
             (ENGINE_MODEL_VERSION,),
         ).fetchone()
+
+    def find_people(self) -> bool:
+        """Whether the user turned People on. Off: nothing about faces is read or written."""
+        row = self.con.execute("SELECT value FROM settings WHERE key = 'find_people'").fetchone()
+        return row is not None and row[0] == "1"
+
+    def pending_faces(self) -> list[Pending]:
+        """Photos with faces that haven't been scanned for who they are."""
+        if not self.find_people():
+            return []
+        rows = self.con.execute(
+            "SELECT m.id, m.content_hash FROM media m JOIN analysis a ON a.media_id = m.id AND a.content_hash = m.content_hash"
+            " LEFT JOIN face_scans f ON f.media_id = m.id"
+            " WHERE m.kind = 'photo' AND m.status = 'ok' AND a.status = 'ok' AND a.faces > 0 AND m.thumb_state = 'ready'"
+            " AND (f.media_id IS NULL OR f.content_hash != m.content_hash OR f.version != ?) ORDER BY m.taken_at DESC, m.id",
+            (FACE_VERSION,),
+        ).fetchall()
+        return [Pending(i, h, self.preview_path(h)) for i, h in rows]
+
+    def save_faces(self, media_id: int, content_hash: str, faces: list[FoundFace]) -> bool:
+        """Replace a photo's faces. False, and nothing written, if People was turned off or the file changed meanwhile."""
+        self.con.execute("BEGIN IMMEDIATE")
+        try:
+            same = self.con.execute("SELECT 1 FROM media WHERE id = ? AND content_hash = ?", (media_id, content_hash)).fetchone()
+            ok = bool(same) and self.find_people()
+            if ok:
+                self.con.execute("DELETE FROM faces WHERE media_id = ?", (media_id,))
+                self.con.executemany(
+                    "INSERT INTO faces (media_id, content_hash, x, y, w, h, quality, clear, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [(media_id, content_hash, *f.box, f.quality, int(f.clear), np.asarray(f.vec, "<f4").tobytes()) for f in faces],
+                )
+                self.con.execute("INSERT OR REPLACE INTO face_scans VALUES (?, ?, ?)", (media_id, content_hash, FACE_VERSION))
+            self.con.execute("COMMIT")
+            return ok
+        except Exception:
+            self.con.execute("ROLLBACK")
+            raise
 
     def unanalyzed(self) -> int:
         """Photos that will be analyzed but are not yet (failed ones don't count)."""

@@ -91,4 +91,12 @@ describe('mergeUserData', () => {
     mergeUserData(db, from, to)
     expect(db.prepare('SELECT collection_id AS c FROM collection_excluded WHERE media_id = ? ORDER BY c').all(to)).toEqual([{ c: 1 }, { c: 2 }])
   })
+
+  test('being taken out of a person moves too', () => {
+    const { db, from, to } = two()
+    db.exec('INSERT INTO people (id, created_at) VALUES (1, 0), (2, 0)')
+    db.prepare('INSERT INTO person_excluded VALUES (1, ?, NULL), (2, ?, NULL), (2, ?, NULL)').run(from, from, to)
+    mergeUserData(db, from, to)
+    expect(db.prepare('SELECT person_id AS p FROM person_excluded WHERE media_id = ? ORDER BY p').all(to)).toEqual([{ p: 1 }, { p: 2 }])
+  })
 })

@@ -8,6 +8,9 @@ import { createInterface } from 'readline'
 const args = process.argv.slice(2)
 const skipArg = args.indexOf('--skip')
 const skip = new Set(skipArg >= 0 ? args[skipArg + 1].split(',').filter(Boolean).map(Number) : [])
+const list = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1].split(',').filter(Boolean).map(Number) : [])
+const skipFaces = list('--skip-faces')
+const noPeople = args.includes('--no-people')
 const ids = (process.env.FAKE_IDS ?? '1,2,3').split(',').map(Number)
 const crashOn = process.env.FAKE_CRASH_ON ? Number(process.env.FAKE_CRASH_ON) : null
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\n')
@@ -24,10 +27,10 @@ rl.on('line', async (line) => {
       out({ event: 'error', fatal: true, message: 'model missing' })
       process.exit(3)
     }
-    const todo = ids.filter((i) => !skip.has(i))
+    const todo = ids.filter((i) => !skip.has(i) && !skipFaces.includes(i) && !noPeople)
     out({ id: req.id, result: { queued: todo.length } })
     for (const [n, id] of todo.entries()) {
-      out({ event: 'progress', phase: 'analyzing', done: n, total: todo.length, current: id })
+      out({ event: 'progress', phase: process.env.FAKE_PHASE ?? 'analyzing', done: n, total: todo.length, current: id })
       await new Promise((r) => setTimeout(r, 10))
       if (process.env.FAKE_ALWAYS_CRASH || id === crashOn) process.exit(139)
     }
@@ -42,7 +45,7 @@ rl.on('line', async (line) => {
     if (process.env.FAKE_NO_TEXT) out({ id: req.id, error: 'TextUnavailable: FileNotFoundError' })
     else if (req.method === 'embed') out({ id: req.id, result: { embedding: Buffer.from([1, 2, 3, 4]).toString('base64') } })
     else out({ id: req.id, result: { hits: JSON.parse(process.env.FAKE_HITS ?? '[]'), unanalyzed: 3 } })
-  } else if (req.method === 'status') out({ id: req.id, result: { state: 'idle', done: 0, total: 0, skip: [...skip], lastAnalyze } })
+  } else if (req.method === 'status') out({ id: req.id, result: { state: 'idle', done: 0, total: 0, skip: [...skip], skipFaces, lastAnalyze } })
   else if (req.method === 'shutdown') {
     out({ id: req.id, result: {} })
     process.exit(0)

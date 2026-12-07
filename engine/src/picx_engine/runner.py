@@ -12,7 +12,8 @@ from typing import Callable
 
 import numpy as np
 
-from . import collections
+from . import collections, people
+from .faces import FaceReader, FacesUnavailable
 from .grouping import PRESETS, build_groups
 from .imaging import exposure, load_preview, phash, sharpness
 from .matching import MATCH_MIN, match, query_vec
@@ -66,8 +67,11 @@ class Runner:
         self.done = 0
         self.total = 0
         self._models: Models | None = None
+        self._faces: FaceReader | None = None
         self._lowered = False
         self.skip: set[int] = set()
+        self.skip_faces: set[int] = set()  # photos that crashed the engine while finding people
+        self.no_people = False  # finding people keeps crashing: leave it out
         self._text = TextEncoder(models_dir)
         self._images: tuple | None = None  # (stamp, ids, embeddings) of the last search
 
@@ -125,6 +129,9 @@ class Runner:
         order = [j for j in np.argsort(-s, kind="stable") if s[j] >= MATCH_MIN]
         return {"hits": [[int(ids[j]), float(s[j])] for j in order], "unanalyzed": unanalyzed}
 
+    def check_faces(self, photo: str) -> int:
+        return len(FaceReader(self.models_dir).read(load_preview(photo)))
+
     def refresh_collections(self) -> None:
         with self._count_lock:
             collections.refresh(self.count_store)
@@ -144,7 +151,7 @@ class Runner:
         with self.cond:
             self.state = "idle" if not self.jobs else "running"
             if not self.jobs:
-                self._models = None
+                self._models = self._faces = None
                 gc.collect()
 
     def _wait_if_paused(self) -> bool:
@@ -159,7 +166,7 @@ class Runner:
             lower_priority()
             self._lowered = True
         if job.mode != "regroup":
-            if not self._analyze(job):
+            if not self._analyze(job) or not self._find_faces():
                 return
         if not self._wait_if_paused():
             return
@@ -194,6 +201,40 @@ class Runner:
             self.done += 1
             since_regroup += 1
         self.emit({"event": "progress", "phase": "analyzing", "done": self.done, "total": self.total, "current": None})
+        return True
+
+    def _find_faces(self) -> bool:
+        """Scan photos for who is in them, if the user turned People on. Returns False if the job was cancelled."""
+        if self.no_people:
+            return True
+        pending = [p for p in self.store.pending_faces() if p.id not in self.skip and p.id not in self.skip_faces]
+        if not pending:
+            return True
+        if self._faces is None:
+            self._faces = FaceReader(self.models_dir)
+        self.done, self.total = 0, len(pending)
+        for p in pending:
+            if not self._wait_if_paused():
+                return False
+            if self._take_regroup_jobs() or (self.done and self.done % REGROUP_EVERY_ITEMS == 0):
+                self._regroup()  # people appear as they are found
+            self.emit({"event": "progress", "phase": "people", "done": self.done, "total": self.total, "current": p.id})
+            try:
+                img = load_preview(p.preview_path)
+                if img is None:  # nothing to look at yet: next time
+                    self.done += 1
+                    continue
+                faces = self._faces.read(img)
+            except FacesUnavailable as e:
+                print(f"people not available: {e}", file=sys.stderr, flush=True)
+                return True
+            except Exception as e:  # noqa: BLE001 — one bad photo must not stop the run
+                print(f"faces of {p.id} not read: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                faces = []
+            if not self.store.save_faces(p.id, p.content_hash, faces) and not self.store.find_people():
+                return True  # turned off meanwhile
+            self.done += 1
+        self.emit({"event": "progress", "phase": "people", "done": self.done, "total": self.total, "current": None})
         return True
 
     def _take_regroup_jobs(self) -> bool:
@@ -231,8 +272,9 @@ class Runner:
         groups = build_groups(items, must, cannot, PRESETS[preset])
         ranked = [rank_group([signals[i] for i in g]) for g in groups]
         self.store.replace_groups(ranked)
-        try:
-            collections.refresh(self.store)
-        except Exception as e:  # noqa: BLE001 — grouping must not fail because collections did
-            print(f"collections not refreshed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        for what, update in (("collections", collections.refresh), ("people", people.assign)):
+            try:
+                update(self.store)
+            except Exception as e:  # noqa: BLE001 — grouping must not fail because these did
+                print(f"{what} not updated: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
         self.emit({"event": "groups", "count": len(ranked)})

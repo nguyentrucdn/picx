@@ -11,6 +11,8 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const albumId = useApp((s) => s.query.albumId)
   const collectionId = useApp((s) => s.query.collectionId)
   const removedFrom = useApp((s) => s.query.removedFrom)
+  const personId = useApp((s) => s.query.personId)
+  const removedFromPerson = useApp((s) => s.query.removedFromPerson)
   const grouping = useApp((s) => !!s.query.stacks)
   const clear = useApp((s) => s.clearSelection)
   const openEditor = useApp((s) => s.openEditor)
@@ -121,10 +123,22 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
           Not in this collection
         </button>
       )}
-      {removedFrom != null && (
+      {personId != null && (
+        <button
+          title="Take out of this person’s photos; the photos stay in your library"
+          onClick={async () => {
+            await window.picx.excludeFromPerson(personId, ids, grouping)
+            clear()
+          }}
+        >
+          Not this person
+        </button>
+      )}
+      {(removedFrom != null || removedFromPerson != null) && (
         <button
           onClick={async () => {
-            await window.picx.putBackInCollection(removedFrom, ids)
+            if (removedFromPerson != null) await window.picx.putBackInPerson(removedFromPerson, ids)
+            else await window.picx.putBackInCollection(removedFrom!, ids)
             clear()
           }}
         >

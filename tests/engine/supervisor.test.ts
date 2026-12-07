@@ -39,6 +39,21 @@ describe('EngineSupervisor', () => {
     expect(events.filter((e) => e.event === 'progress' && e.phase === 'analyzing').map((e) => e.current)).toEqual([1, 2, 3])
   })
 
+  test('a photo that crashes the engine while finding people is skipped only there', async () => {
+    const { sup, events } = make({ FAKE_CRASH_ON: '2', FAKE_PHASE: 'people' })
+    await sup.call('analyze', { ids: null, mode: 'auto', foreground: true })
+    await waitFor(() => events.some((e) => e.event === 'groups'))
+    expect(sup.skipped).toEqual([])
+    expect(await sup.call('status')).toMatchObject({ skip: [], skipFaces: [2] })
+  })
+
+  test('crashing again and again while finding people only turns that off', async () => {
+    const { sup, events } = make({ FAKE_ALWAYS_CRASH: '1', FAKE_PHASE: 'people' })
+    await sup.call('analyze', { ids: null, mode: 'auto', foreground: true })
+    await waitFor(() => events.some((e) => e.event === 'groups'), 15_000)
+    expect(sup.available).toBe(true)
+  })
+
   test('a crash restarts the engine with the crashing file skipped and finishes the run', async () => {
     const { sup, events } = make({ FAKE_CRASH_ON: '2' })
     await sup.call('analyze', { ids: null, mode: 'auto', foreground: true })

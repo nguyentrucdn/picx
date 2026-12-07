@@ -12,7 +12,7 @@ from .store import Store
 
 
 class Server:
-    def __init__(self, db: str, cache_dir: str, models_dir: str, idle_timeout: float, skip: list[int]):
+    def __init__(self, db: str, cache_dir: str, models_dir: str, idle_timeout: float, skip: list[int], skip_faces: list[int] = [], no_people: bool = False):  # noqa: B006
         self.out_lock = threading.Lock()
         self.handling = threading.Lock()  # held while a request is carried out and answered
         self.store = Store(db, cache_dir)
@@ -21,6 +21,8 @@ class Server:
         self.active_at = time.monotonic()  # last request answered or job finished
         self.stop = threading.Event()
         self.runner.skip = set(skip)
+        self.runner.skip_faces = set(skip_faces)
+        self.runner.no_people = no_people
         for mid in skip:
             row = self.store.con.execute("SELECT content_hash FROM media WHERE id = ?", (mid,)).fetchone()
             if row:
@@ -63,6 +65,8 @@ class Server:
             return r.search(str(p["text"]))
         if method == "embed":
             return {"embedding": r.embed(str(p["text"]))}
+        if method == "check_faces":  # scripts/check-packaged-app.mjs only: the face models are bundled and work
+            return {"faces": r.check_faces(str(p["photo"]))}
         if method == "refresh_collections":
             r.refresh_collections()
             return {}

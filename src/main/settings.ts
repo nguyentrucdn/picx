@@ -1,5 +1,6 @@
 import type { AppSettings, Strictness } from '@shared/types'
 import type { Db } from './db/db'
+import { findPeopleOn } from './library/people'
 import { getStrictness, setStrictness } from './library/groups'
 
 const BOOLS = {
@@ -22,7 +23,8 @@ export function getSettings(db: Db): AppSettings {
     autoAnalysis: readBool(db, 'autoAnalysis'),
     groupingStrictness: getStrictness(db),
     checkUpdates: readBool(db, 'checkUpdates'),
-    crashReports: readBool(db, 'crashReports')
+    crashReports: readBool(db, 'crashReports'),
+    findPeople: findPeopleOn(db)
   }
 }
 

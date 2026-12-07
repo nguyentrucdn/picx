@@ -93,7 +93,8 @@ class Models:
         return float(p[0] / p.sum())
 
     # --- Faces ------------------------------------------------------------
-    def faces(self, img: np.ndarray) -> list[Face]:
+    def detect(self, img: np.ndarray) -> np.ndarray:
+        """Faces, biggest first (at most MAX_FACES): rows of x, y, w, h, 5×(lx, ly), score, in image pixels."""
         h, w = img.shape[:2]
         s = YUNET_SIZE / max(h, w)
         nw, nh = max(1, round(w * s)), max(1, round(h * s))
@@ -106,11 +107,14 @@ class Models:
         out = dict(zip(names, self._yunet.run(None, {self._yunet.get_inputs()[0].name: x_in})))
         dets = decode_yunet(out, FACE_SCORE_MIN)
         if not len(dets):
-            return []
+            return dets
         dets = dets[nms(dets[:, :4], dets[:, 14], NMS_IOU)]
-        dets = [d for d in dets if d[2] / s >= FACE_MIN_REL_WIDTH * w]
-        dets.sort(key=lambda d: d[2] * d[3], reverse=True)
-        return [self._face(img, d, s) for d in dets[:MAX_FACES]]
+        dets[:, :14] /= s
+        dets = dets[dets[:, 2] >= FACE_MIN_REL_WIDTH * w]
+        return dets[np.argsort(-(dets[:, 2] * dets[:, 3]), kind="stable")][:MAX_FACES]
+
+    def faces(self, img: np.ndarray) -> list[Face]:
+        return [self._face(img, d, 1.0) for d in self.detect(img)]
 
     def _face(self, img: np.ndarray, d: np.ndarray, s: float) -> Face:
         x, y, fw, fh = (float(v) / s for v in d[:4])

@@ -30,6 +30,12 @@ export function SettingsView(): React.JSX.Element {
   const [cleaning, setCleaning] = useState(false)
   const [cleaned, setCleaned] = useState<string | null>(null)
   const [confirmMissing, setConfirmMissing] = useState(false)
+  const [stopPeople, setStopPeople] = useState(false)
+  const findPeople = async (on: boolean, erase = false): Promise<void> => {
+    setStopPeople(false)
+    await window.picx.setFindPeople(on, erase)
+    setS(await window.picx.getSettings())
+  }
   const refreshStorage = (): void => {
     void window.picx.cacheUsage().then(setUsage)
     void window.picx.countMissing().then(setMissing)
@@ -60,6 +66,13 @@ export function SettingsView(): React.JSX.Element {
               checked={s.autoAnalysis}
               onChange={(v) => update({ autoAnalysis: v })}
               testId="set-auto-analysis"
+            />
+            <Toggle
+              label="Find people in photos"
+              hint="Groups photos by the faces in them, in Collections. Face data stays on this computer."
+              checked={s.findPeople}
+              onChange={(v) => (v ? void findPeople(true) : setStopPeople(true))}
+              testId="set-find-people"
             />
           </section>
           <section>
@@ -131,6 +144,17 @@ export function SettingsView(): React.JSX.Element {
               Remove missing items
             </button>
           </section>
+          {stopPeople && (
+            <Confirm
+              title="Stop finding people?"
+              confirmLabel="Yes, keep them"
+              other={{ label: 'No, erase', danger: true, onClick: () => void findPeople(false, true) }}
+              onCancel={() => setStopPeople(false)}
+              onConfirm={() => void findPeople(false)}
+            >
+              <p>Keep names and corrections? If not, picx erases everything it knows about faces. Your photos stay as they are.</p>
+            </Confirm>
+          )}
           {confirmMissing && (
             <Confirm
               title="Remove missing items?"

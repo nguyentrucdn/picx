@@ -1,6 +1,7 @@
 models/clip_vision_q.onnx
 models/clip_text_q.onnx
 models/clip_tokenizer.json
+models/sface.onnx
 models/yunet.onnx
 models/*.part
 dist/

@@ -56,6 +56,10 @@ export interface MediaQuery {
   collectionId?: number
   /** The photos the user took out of this collection. */
   removedFrom?: number
+  /** Photos showing this person. */
+  personId?: number
+  /** Photos the user said are not this person. */
+  removedFromPerson?: number
   /** With text: content-search results (a token from searchContent) to show after the name matches. */
   search?: number
   minRating?: number
@@ -93,6 +97,18 @@ export interface Collection {
   /** Photos the user took out of it. */
   removed: number
   coverId: number | null
+  hidden: boolean
+}
+
+/** Somebody whose face is in the photos. */
+export interface Person {
+  id: number
+  name: string | null
+  count: number
+  /** Photos the user said are not this person. */
+  removed: number
+  /** Their clearest face (picx://face/<id>). */
+  faceId: number | null
   hidden: boolean
 }
 
@@ -149,7 +165,7 @@ export type AnalysisMode = 'auto' | 'regroup' | 'full'
 export interface AnalysisStatus {
   available: boolean
   state: 'idle' | 'running' | 'paused'
-  phase: 'analyzing' | 'grouping' | null
+  phase: 'analyzing' | 'people' | 'grouping' | null
   done: number
   total: number
   foreground: boolean
@@ -162,6 +178,8 @@ export interface AppSettings {
   groupingStrictness: Strictness
   checkUpdates: boolean
   crashReports: boolean
+  /** Find people in photos (changed only through setFindPeople). */
+  findPeople: boolean
 }
 
 export type UpdateState =

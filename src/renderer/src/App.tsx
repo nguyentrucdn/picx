@@ -30,7 +30,7 @@ function App(): React.JSX.Element {
   else if (view === 'albums')
     content = query.albumId != null ? <LibraryView onBack={() => setView('albums')} /> : <AlbumsView />
   else if (view === 'collections')
-    content = query.collectionId != null || query.removedFrom != null ? <CollectionGrid /> : <CollectionsView />
+    content = query.collectionId != null || query.removedFrom != null || query.personId != null || query.removedFromPerson != null ? <CollectionGrid /> : <CollectionsView />
   else if (view === 'library') content = <LibraryView />
   else if (view === 'similar') content = <SimilarView />
   else if (view === 'settings') content = <SettingsView />

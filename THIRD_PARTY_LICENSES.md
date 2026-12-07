@@ -13,6 +13,7 @@
 
 - CLIP ViT-B/32 image and text encoders and tokenizer (OpenAI, quantized ONNX by Xenova) — MIT
 - YuNet face detector (OpenCV Zoo) — MIT
+- SFace face recognition (OpenCV Zoo) — Apache-2.0
 - MediaPipe Face Landmarker face-mesh and blendshape models (Google), converted to ONNX — Apache-2.0
 
 See `engine/models/NOTICE.md` for sources.

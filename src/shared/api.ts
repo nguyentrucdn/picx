@@ -1,6 +1,6 @@
 import type {
   Album, AppSettings, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
-  MediaItem, MediaQuery, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
+  MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { EditParams } from './edits'
 
@@ -40,6 +40,14 @@ export interface PicxInvokeApi {
   /** wholeGroups: also every photo in their groups of similar photos. */
   excludeFromCollection(id: number, mediaIds: number[], wholeGroups: boolean): Promise<void>
   putBackInCollection(id: number, mediaIds: number[]): Promise<void>
+  listPeople(): Promise<Person[]>
+  namePerson(id: number, name: string): Promise<void>
+  mergePeople(into: number, from: number[]): Promise<void>
+  setPersonHidden(id: number, hidden: boolean): Promise<void>
+  excludeFromPerson(id: number, mediaIds: number[], wholeGroups: boolean): Promise<void>
+  putBackInPerson(id: number, mediaIds: number[]): Promise<void>
+  /** Turn People on or off; erase (when off) removes all face data, names and corrections. */
+  setFindPeople(on: boolean, erase?: boolean): Promise<void>
   /** Recompute which photos are in each collection. */
   refreshCollections(): Promise<void>
   trash(ids: number[]): Promise<TrashResult>
@@ -138,7 +146,8 @@ export const INVOKE_METHODS = [
   'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder',
   'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone', 'searchContent',
   'listCollections', 'saveSearch', 'renameCollection', 'setCollectionHidden', 'deleteCollection', 'excludeFromCollection',
-  'putBackInCollection', 'refreshCollections'
+  'putBackInCollection', 'refreshCollections',
+  'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]

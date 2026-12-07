@@ -7,7 +7,7 @@ export function AnalysisStatusSegment(): React.JSX.Element | null {
     s.phase === 'grouping'
       ? 'Grouping similar photos…'
       : s.total > 0
-        ? `Analysing photos… ${s.done.toLocaleString()} / ${s.total.toLocaleString()}`
+        ? `${s.phase === 'people' ? 'Finding people' : 'Analysing photos'}… ${s.done.toLocaleString()} / ${s.total.toLocaleString()}`
         : 'Analysing photos…'
   return (
     <span className="analysis-seg" data-testid="analysis-status">

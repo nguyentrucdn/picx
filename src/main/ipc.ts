@@ -19,6 +19,7 @@ import {
   countGroups, getGroup, getStrictness, groupTogether, keepBestPlan, listGroups, removeFromGroup, resetGroup, setDecision, setStrictness,
   ungroup
 } from './library/groups'
+import { excludeFromPerson, listPeople, mergePeople, namePerson, putBackInPerson, setFindPeople, setPersonHidden } from './library/people'
 import { revertEdits } from './library/edits'
 import type { LibraryService } from './libraryService'
 import { EXPORT_EXT, exportRequest, exportTargetPath, writeExport } from './export'
@@ -116,6 +117,32 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
       svc.changed()
     },
     listCameras: () => listCameras(db),
+    listPeople: () => listPeople(db),
+    namePerson: (id, name) => {
+      namePerson(db, id, name)
+      svc.changed()
+    },
+    mergePeople: (into, from) => {
+      mergePeople(db, into, from)
+      svc.changed()
+    },
+    setPersonHidden: (id, hidden) => {
+      setPersonHidden(db, id, hidden)
+      svc.changed()
+    },
+    excludeFromPerson: (id, ids, wholeGroups) => {
+      excludeFromPerson(db, id, ids, wholeGroups)
+      svc.changed()
+    },
+    putBackInPerson: (id, ids) => {
+      putBackInPerson(db, id, ids)
+      svc.changed()
+    },
+    setFindPeople: async (on, erase) => {
+      setFindPeople(db, on, erase)
+      svc.changed()
+      if (on) await analysis.analyze({ kind: 'library' }, 'auto')
+    },
     listCollections: () => listCollections(db),
     saveSearch: async (text, name) => {
       if (!hooks.search) throw new Error(USER_ERRORS.notFound)

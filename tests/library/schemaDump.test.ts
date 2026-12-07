@@ -90,3 +90,31 @@ test('upgrading a library adds empty collections; their rows go with the photo o
   db.exec('DELETE FROM collections WHERE id = 1')
   expect([n('media'), n('collection_items'), n('collection_excluded')]).toEqual([1, 0, 0])
 })
+
+test('upgrading a library adds empty People tables; face data goes with the photo', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'picx-mig-')), 'lib.db')
+  const old = new DatabaseSync(file)
+  for (const m of migrations.slice(0, 7)) {
+    if (typeof m === 'string') old.exec(m)
+    else m(old)
+  }
+  old.exec('PRAGMA user_version = 7')
+  old.exec("INSERT INTO folders (id, path, added_at) VALUES (1, '/a', 0)")
+  old.exec(
+    "INSERT INTO media (id, folder_id, path, name, kind, size, mtime_ms, content_hash, taken_at, indexed_at) VALUES (1, 1, '/a/x.jpg', 'x.jpg', 'photo', 1, 0, 'h', 0, 0)"
+  )
+  old.close()
+  const db = openDb(file)
+  const tables = ['faces', 'face_scans', 'people', 'person_faces', 'person_excluded']
+  const n = (): number[] => tables.map((t) => (db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n)
+  expect(n()).toEqual([0, 0, 0, 0, 0])
+  db.exec("INSERT INTO faces (id, media_id, content_hash, x, y, w, h, quality, clear, embedding) VALUES (1, 1, 'h', 0, 0, 1, 1, 1, 1, x'00')")
+  db.exec("INSERT INTO face_scans VALUES (1, 'h', 1)")
+  db.exec("INSERT INTO people (id, name, created_at) VALUES (1, 'Anna', 0)")
+  db.exec('INSERT INTO person_faces VALUES (1, 1)')
+  db.exec('INSERT INTO person_excluded VALUES (1, 1, 1)')
+  db.exec('DELETE FROM faces WHERE id = 1')
+  expect(n()).toEqual([0, 1, 1, 0, 1]) // the exclusion is about the photo: it outlives a re-scan
+  db.exec('DELETE FROM media WHERE id = 1')
+  expect(n()).toEqual([0, 0, 1, 0, 0])
+})

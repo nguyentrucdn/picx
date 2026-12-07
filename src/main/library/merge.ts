@@ -3,7 +3,7 @@ import type { Db } from '../db/db'
 /**
  * Hand a photo's user data to another photo before the first one stops being a photo in its own right (an iPhone
  * original that becomes a linked file of its edited render). Nothing the user set is dropped silently: rating —
- * higher wins; pick wins; reject only if both are rejected; albums, and collections it was taken out of — union; review decision and picx edits — moved
+ * higher wins; pick wins; reject only if both are rejected; albums, and collections and people it was taken out of — union; review decision and picx edits — moved
  * only if the target has none; similarity constraints — moved (never pairing the target with itself).
  * The caller deletes `fromId` afterwards.
  */
@@ -22,6 +22,7 @@ export function mergeUserData(db: Db, fromId: number, toId: number): void {
   db.prepare(
     'INSERT OR IGNORE INTO collection_excluded (collection_id, media_id) SELECT collection_id, ? FROM collection_excluded WHERE media_id = ?'
   ).run(toId, fromId)
+  db.prepare('INSERT OR IGNORE INTO person_excluded (person_id, media_id) SELECT person_id, ? FROM person_excluded WHERE media_id = ?').run(toId, fromId)
   for (const table of ['review_decisions', 'edits'])
     db.prepare(`UPDATE OR IGNORE ${table} SET media_id = ? WHERE media_id = ?`).run(toId, fromId)
 

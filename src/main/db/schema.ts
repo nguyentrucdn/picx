@@ -206,5 +206,46 @@ export const migrations: Migration[] = [
     PRIMARY KEY (collection_id, media_id)
   );
   CREATE INDEX collection_excluded_media ON collection_excluded(media_id);
+  `,
+  // People: the engine writes faces, scans, and which face is whose, only while the setting find_people is '1'.
+  // The app writes names, merges and person_excluded (photos the user took out of a person).
+  `
+  CREATE TABLE face_scans (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    version INTEGER NOT NULL
+  );
+  CREATE TABLE faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    w REAL NOT NULL,
+    h REAL NOT NULL,
+    quality REAL NOT NULL,
+    clear INTEGER NOT NULL,
+    embedding BLOB NOT NULL
+  );
+  CREATE INDEX faces_media ON faces(media_id);
+  CREATE TABLE people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE person_faces (
+    face_id INTEGER PRIMARY KEY REFERENCES faces(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE
+  );
+  CREATE INDEX person_faces_person ON person_faces(person_id);
+  CREATE TABLE person_excluded (
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    face_id INTEGER REFERENCES faces(id) ON DELETE SET NULL,
+    PRIMARY KEY (person_id, media_id)
+  );
+  CREATE INDEX person_excluded_media ON person_excluded(media_id);
+  CREATE INDEX person_excluded_face ON person_excluded(face_id);
   `
 ]

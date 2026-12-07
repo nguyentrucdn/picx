@@ -34,16 +34,20 @@ for (const a of apps) {
     timeout: 60_000
   })
   const engine = spawnSync(join(a.res, 'engine', a.engine), ['--help'], { encoding: 'utf8', timeout: 120_000 })
-  // content search works: text model, tokenizer and its native module are all bundled
+  // content search and face recognition work: their models, the tokenizer and its native module are all bundled
   const tmp = mkdtempSync(join(tmpdir(), 'picx-check-'))
   const text = spawnSync(join(a.res, 'engine', a.engine), ['--db', join(tmp, 'x.db'), '--cache-dir', tmp, '--models', join(a.res, 'engine-models')], {
-    input: '{"id":1,"method":"embed","params":{"text":"bãi biển Á 🎂"}}\n',
+    input:
+      '{"id":1,"method":"embed","params":{"text":"bãi biển Á 🎂"}}\n' +
+      JSON.stringify({ id: 2, method: 'check_faces', params: { photo: resolve('engine/tests/fixtures/face.jpg') } }) +
+      '\n',
     encoding: 'utf8',
     timeout: 120_000
   })
   let textErr = null
   try {
-    const answer = JSON.parse(text.stdout.trim().split('\n')[0])
+    const [answer, faces] = text.stdout.trim().split('\n').map((l) => JSON.parse(l))
+    if (faces?.result?.faces !== 1) textErr = `face recognition: ${faces?.error ?? 'no answer'}`
     if (Buffer.from(answer.result?.embedding ?? '', 'base64').length !== 512 * 4) textErr = answer.error ?? 'no embedding'
   } catch {
     textErr = text.stderr?.trim().split('\n').slice(-1)[0] || text.error?.message || 'no answer'
@@ -56,7 +60,7 @@ for (const a of apps) {
   failed ||= !ok
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${a.exe}`)
   if (r.status !== 0) console.log('     sharp:', (r.stderr || r.error?.message || '').trim().split('\n').filter((l) => /Error|error/.test(l)).slice(0, 2).join(' / '))
-  if (textErr) console.log(`     content search: ${textErr}`)
+  if (textErr) console.log(`     content search or faces: ${textErr}`)
   if (!phoneOk) console.log(`     phone helper: ${(phone?.stderr || phone?.error?.message || 'missing').trim().split('\n').slice(-1)[0]}`)
   if (engine.status !== 0) console.log(`     engine: ${(engine.stderr || engine.error?.message || '').trim().split('\n').slice(-1)[0]}`)
 }

@@ -92,7 +92,7 @@ export function LibraryView(props: {
           {selection.size > 0 && ` · ${selection.size} selected`}
         </span>
         {props.toolbarStart}
-        {view !== 'folders' && query.removedFrom == null && (
+        {view !== 'folders' && query.removedFrom == null && query.removedFromPerson == null && (
           <label className="check" title="Show only the best photo of each group of similar photos">
             <input type="checkbox" checked={!!query.stacks} onChange={(e) => setGroupSimilar(e.target.checked)} />
             Group similar photos

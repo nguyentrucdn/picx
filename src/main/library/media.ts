@@ -3,6 +3,7 @@ import type {
 } from '@shared/types'
 import type { Db } from '../db/db'
 import { searchText } from '../db/schema'
+import { peopleNamed, showsPerson } from './people'
 import { ensureHits } from './search'
 
 export interface MediaRow {
@@ -194,6 +195,8 @@ export const lookedAt = (alias: string): string =>
   `EXISTS (SELECT 1 FROM analysis an WHERE an.media_id = ${alias}.id AND an.content_hash = ${alias}.content_hash)`
 
 interface TextMatch {
+  /** People called this: their photos come first. */
+  people: { id: number; name: string; sql: string }[]
   /** Matches by name, folder or camera. */
   name: { sql: string; params: SqlValue[] }
   /** Content-search score, null when it isn't a match; undefined without content search. */
@@ -210,13 +213,14 @@ function textMatch(db: Db, q: MediaQuery): TextMatch | null {
     return `${a}.search_text LIKE ? ESCAPE '\\'`
   })
   const name = { sql, params }
-  if (q.search == null) return { name }
+  const people = peopleNamed(db, text).map((p) => ({ ...p, sql: anyOfGroup(q, (a) => showsPerson(p.id, a)) }))
+  if (q.search == null) return { people, name }
   ensureHits(db)
   const token = Math.trunc(Number(q.search))
   const own = `(SELECT h.score FROM temp.search_hits h WHERE h.token = ${token} AND h.media_id = m.id AND ${lookedAt('m')})`
   const group = `(SELECT max(h.score) FROM group_members gmy JOIN media mm ON mm.id = gmy.media_id AND mm.status != 'missing' AND ${lookedAt('mm')}
     CROSS JOIN temp.search_hits h ON h.token = ${token} AND h.media_id = gmy.media_id WHERE gmy.group_id = gmx.group_id)`
-  return { name, score: q.stacks ? `CASE WHEN gmx.group_id IS NULL THEN ${own} ELSE ${group} END` : own }
+  return { people, name, score: q.stacks ? `CASE WHEN gmx.group_id IS NULL THEN ${own} ELSE ${group} END` : own }
 }
 
 function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: string } {
@@ -266,6 +270,11 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
       )
     )
   }
+  if (q.personId != null) conds.push(anyOfGroup(q, (a) => showsPerson(q.personId!, a)))
+  if (q.removedFromPerson != null) {
+    conds.push('EXISTS (SELECT 1 FROM person_excluded px WHERE px.person_id = ? AND px.media_id = m.id)')
+    params.push(q.removedFromPerson)
+  }
   if (q.removedFrom != null) {
     conds.push('EXISTS (SELECT 1 FROM collection_excluded cx WHERE cx.collection_id = ? AND cx.media_id = m.id)')
     params.push(q.removedFrom)
@@ -299,7 +308,7 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
   }
   const t = textMatch(db, q)
   if (t) {
-    conds.push(t.score ? `(${t.name.sql} OR (${t.score}) IS NOT NULL)` : t.name.sql)
+    conds.push(`(${[...t.people.map((p) => p.sql), t.name.sql, ...(t.score ? [`(${t.score}) IS NOT NULL`] : [])].join(' OR ')})`)
     params.push(...t.name.params)
   }
   return { sql: conds.join(' AND '), params, join }
@@ -308,9 +317,11 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
 function orderBy(db: Db, q: MediaQuery): { sql: string; params: SqlValue[] } {
   const date = q.sort === 'taken_asc' ? 'm.taken_at ASC, m.id ASC' : 'm.taken_at DESC, m.id DESC'
   const t = textMatch(db, q)
-  // Name matches by date, then content matches, best first.
-  if (t?.score)
-    return { sql: `CASE WHEN ${t.name.sql} THEN -1e9 ELSE -(${t.score}) END, ${date}`, params: t.name.params }
+  // People called this and name matches by date, then content matches, best first.
+  if (t && (t.score || (t.people.length > 0 && q.albumId == null))) {
+    const people = t.people.map((p, i) => `WHEN ${p.sql} THEN ${-1e9 + i}`).join(' ')
+    return { sql: `CASE ${people} WHEN ${t.name.sql} THEN -1e6 ELSE -(${t.score ?? 0}) END, ${date}`, params: t.name.params }
+  }
   return { sql: q.albumId != null ? 'ai.position ASC, m.id ASC' : date, params: [] }
 }
 
@@ -362,15 +373,20 @@ export function countMedia(db: Db, q: MediaQuery): number {
 export function timeline(db: Db, q: MediaQuery): TimelineBucket[] {
   const w = where(db, q)
   const t = textMatch(db, q)
-  if (t?.score) {
-    const r = db
-      .prepare(`SELECT count(*) AS total, coalesce(sum(CASE WHEN ${t.name.sql} THEN 1 ELSE 0 END), 0) AS names ${FROM} ${w.join} WHERE ${w.sql}`)
-      .get(...t.name.params, ...w.params) as { total: number; names: number }
-    const content = r.total - r.names
-    return [
-      { key: 'name', label: `Name matches (${r.names.toLocaleString('en-US')})`, count: r.names },
-      { key: 'content', label: `Looks like “${q.text!.trim()}” (${content.toLocaleString('en-US')})`, count: content }
-    ].filter((b) => b.count > 0)
+  if (t && (t.score || t.people.length)) {
+    const people = t.people.map((p) => `WHEN ${p.sql} THEN 'person:${p.id}'`).join(' ')
+    const counts = db
+      .prepare(`SELECT CASE ${people} WHEN ${t.name.sql} THEN 'name' ELSE 'content' END AS key, count(*) AS count ${FROM} ${w.join} WHERE ${w.sql} GROUP BY key`)
+      .all(...t.name.params, ...w.params) as { key: string; count: number }[]
+    const sections: [string, string][] = [
+      ...t.people.map((p): [string, string] => [`person:${p.id}`, p.name]),
+      ['name', 'Name matches'],
+      ['content', `Looks like “${q.text!.trim()}”`]
+    ]
+    return sections.flatMap(([key, title]) => {
+      const n = counts.find((c) => c.key === key)?.count ?? 0
+      return n ? [{ key, label: `${title} (${n.toLocaleString('en-US')})`, count: n }] : []
+    })
   }
   const dir = q.sort === 'taken_asc' ? 'ASC' : 'DESC'
   return db

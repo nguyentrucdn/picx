@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react'
-import type { Collection } from '@shared/types'
+import type { Collection, Person } from '@shared/types'
 import { useLibraryData } from '../lib/hooks'
 import { errorText, useApp } from '../store'
 import { Confirm } from './Confirm'
 import { LibraryView } from './LibraryView'
+import { PeopleSection } from './PeopleSection'
 
 /** Photos picx gathered by itself: ready-made topics, and searches the user saved. */
 export function CollectionsView(): React.JSX.Element {
   const [collections, reload] = useLibraryData(() => window.picx.listCollections(), [], null as Collection[] | null)
+  const [people, reloadPeople] = useLibraryData(
+    async () => ({ on: (await window.picx.getSettings()).findPeople, list: await window.picx.listPeople() }),
+    [],
+    null as { on: boolean; list: Person[] } | null
+  )
   const showGrid = useApp((s) => s.showGrid)
   const [showHidden, setShowHidden] = useState(false)
   const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null)
@@ -26,7 +32,7 @@ export function CollectionsView(): React.JSX.Element {
     }
   }
 
-  const hidden = collections?.filter((c) => c.hidden).length ?? 0
+  const hidden = (collections?.filter((c) => c.hidden).length ?? 0) + (people?.list.filter((p) => p.hidden).length ?? 0)
   const shown = collections?.filter((c) => showHidden || !c.hidden)
 
   return (
@@ -37,6 +43,9 @@ export function CollectionsView(): React.JSX.Element {
         {hidden > 0 && <button onClick={() => setShowHidden((v) => !v)}>{showHidden ? 'Don’t show hidden' : `Show hidden (${hidden})`}</button>}
       </div>
       {error && <div className="error" style={{ padding: '0 16px' }}>{error}</div>}
+      <div className="collections-scroll">
+      {people && <PeopleSection on={people.on} people={people.list} showHidden={showHidden} onChanged={reloadPeople} />}
+      <h2 className="section-title">Topics</h2>
       {shown?.length === 0 && <div className="empty">No collections yet. They appear as picx analyzes your photos.</div>}
       <div className="album-grid">
         {shown?.map((c) => (
@@ -80,6 +89,7 @@ export function CollectionsView(): React.JSX.Element {
           </div>
         ))}
       </div>
+      </div>
       {deleting && (
         <Confirm
           title={`Delete the collection “${deleting.name}”?`}
@@ -97,25 +107,44 @@ export function CollectionsView(): React.JSX.Element {
   )
 }
 
-/** One collection's photos, or the photos the user took out of it. */
+/** One collection's or person's photos, or the photos the user took out of it. */
 export function CollectionGrid(): React.JSX.Element {
-  const id = useApp((s) => s.query.collectionId)
-  const removedFrom = useApp((s) => s.query.removedFrom)
+  const query = useApp((s) => s.query)
   const showGrid = useApp((s) => s.showGrid)
   const setView = useApp((s) => s.setView)
-  const [collections] = useLibraryData(() => window.picx.listCollections(), [], [] as Collection[])
-  const c = collections.find((x) => x.id === (removedFrom ?? id))
+  const person = query.personId ?? query.removedFromPerson
+  const id = query.collectionId ?? query.removedFrom
+  const removed = query.removedFrom != null || query.removedFromPerson != null
+  const [here] = useLibraryData(
+    async (): Promise<{ name: string; removed: number } | null> => {
+      if (person != null) {
+        const p = (await window.picx.listPeople()).find((x) => x.id === person)
+        return p ? { name: p.name ?? 'Unnamed person', removed: p.removed } : null
+      }
+      return (await window.picx.listCollections()).find((x) => x.id === id) ?? null
+    },
+    [person, id],
+    null
+  )
   return (
     <LibraryView
-      key={removedFrom != null ? 'removed' : 'in'}
-      onBack={() => (removedFrom != null && c ? showGrid({ collectionId: c.id }, c.name, 'collections') : setView('collections'))}
+      key={removed ? 'removed' : 'in'}
+      onBack={() =>
+        removed && here ? showGrid(person != null ? { personId: person } : { collectionId: id }, here.name, 'collections') : setView('collections')
+      }
       toolbarStart={
-        removedFrom == null && c && c.removed > 0 ? (
+        !removed && here && here.removed > 0 ? (
           <button
             className="ghost"
-            onClick={() => showGrid({ removedFrom: c.id, stacks: false }, `${c.name}: removed photos`, 'collections')}
+            onClick={() =>
+              showGrid(
+                { ...(person != null ? { removedFromPerson: person } : { removedFrom: id }), stacks: false },
+                `${here.name}: removed photos`,
+                'collections'
+              )
+            }
           >
-            Removed photos ({c.removed.toLocaleString()})
+            Removed photos ({here.removed.toLocaleString()})
           </button>
         ) : undefined
       }

@@ -13,7 +13,7 @@ export interface EngineCommand {
 
 export interface EngineEvent {
   event: 'progress' | 'groups' | 'idle' | 'error'
-  phase?: 'analyzing' | 'grouping'
+  phase?: 'analyzing' | 'people' | 'grouping'
   done?: number
   total?: number
   current?: number | null
@@ -63,6 +63,10 @@ export class EngineSupervisor extends EventEmitter {
   available = true
   private client: RpcClient | null = null
   private skip = new Set<number>()
+  /** Photos that crashed the engine while finding people: their ordinary analysis is fine. */
+  private skipFaces = new Set<number>()
+  private peopleCrashes = 0
+  private findingPeople = false
   private crashes: number[] = []
   private current: number | null = null
   private running = false
@@ -111,6 +115,8 @@ export class EngineSupervisor extends EventEmitter {
     const { cmd, args, env } = this.opts.command!
     const full = [...args, '--db', this.opts.dbPath, '--cache-dir', this.opts.cacheDir]
     if (this.skip.size) full.push('--skip', this.skipped.join(','))
+    if (this.skipFaces.size) full.push('--skip-faces', [...this.skipFaces].join(','))
+    if (this.peopleCrashes >= MAX_CRASHES) full.push('--no-people')
     const proc = spawn(cmd, full, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const client = new RpcClient(proc)
     this.client = client
@@ -122,7 +128,8 @@ export class EngineSupervisor extends EventEmitter {
   private onEvent(e: EngineEvent): void {
     if (e.event === 'progress') {
       this.running = true
-      this.current = e.phase === 'analyzing' ? (e.current ?? null) : null
+      this.current = e.phase === 'grouping' ? null : (e.current ?? null)
+      this.findingPeople = e.phase === 'people'
     } else if (e.event === 'groups' || e.event === 'idle') {
       this.running = false
       this.current = null
@@ -143,8 +150,19 @@ export class EngineSupervisor extends EventEmitter {
       return
     }
     if (!crashed || this.disposed) return
-    if (this.current != null) this.skip.add(this.current)
+    const people = this.findingPeople
+    if (this.current != null) (people ? this.skipFaces : this.skip).add(this.current)
     this.current = null
+    this.findingPeople = false
+    const again = (n: number): void => {
+      const backoff = this.opts.backoffMs ?? [1000, 5000, 30_000]
+      setTimeout(() => {
+        if (this.disposed || !this.available || !this.lastAnalyze) return
+        this.call('analyze', this.lastAnalyze).catch(() => undefined)
+      }, backoff[n - 1] ?? backoff[backoff.length - 1])
+    }
+    // Trouble finding people never takes the rest of the analysis down with it.
+    if (people) return again(++this.peopleCrashes)
     const now = Date.now()
     this.crashes = [...this.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now]
     if (this.crashes.length >= MAX_CRASHES) {
@@ -152,11 +170,7 @@ export class EngineSupervisor extends EventEmitter {
       this.emit('unavailable')
       return
     }
-    const backoff = this.opts.backoffMs ?? [1000, 5000, 30_000]
-    setTimeout(() => {
-      if (this.disposed || !this.available || !this.lastAnalyze) return
-      this.call('analyze', this.lastAnalyze).catch(() => undefined)
-    }, backoff[this.crashes.length - 1] ?? backoff[backoff.length - 1])
+    again(this.crashes.length)
   }
 
   async dispose(): Promise<void> {
