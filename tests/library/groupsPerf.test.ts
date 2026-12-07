@@ -41,8 +41,9 @@ function time(fn: () => unknown): number {
 }
 
 // Budgets are for a developer laptop; shared CI runners are several times slower (Linux: timeline 272 ms vs 66 ms
-// locally), so CI gets 3× the time. Regressions still show up in local runs.
-const SLACK = process.env.CI ? 3 : 1
+// locally), so CI gets 3× the time, and its Intel Macs 6× (page 338 ms vs 50 ms). Regressions still show up in local runs.
+const INTEL_MAC = process.platform === 'darwin' && process.arch === 'x64'
+const SLACK = !process.env.CI ? 1 : INTEL_MAC ? 6 : 3
 const BUDGET = Object.fromEntries(
   Object.entries({ page: 100, count: 150, timeline: 200, groups: 100, countGroups: 100 }).map(([k, ms]) => [k, ms * SLACK])
 ) as Record<'page' | 'count' | 'timeline' | 'groups' | 'countGroups', number>
