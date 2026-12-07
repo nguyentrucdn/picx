@@ -1,0 +1,132 @@
+import type {
+  Album, AppSettings, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
+  MediaItem, MediaQuery, Strictness, TimelineBucket, TrashLogEntry, TrashResult
+} from './types'
+import type { EditParams } from './edits'
+
+export interface LibraryStatus {
+  scanning: boolean
+  seen: number
+  thumbsPending: number
+}
+
+/** Methods exposed to the renderer as window.picx (invoke-style, all async). */
+export interface PicxInvokeApi {
+  addFolder(): Promise<Folder | null>
+  addFolderPath(path: string): Promise<Folder>
+  removeFolder(id: number): Promise<void>
+  listFolders(): Promise<Folder[]>
+  queryMedia(q: MediaQuery, offset: number, limit: number): Promise<MediaItem[]>
+  countMedia(q: MediaQuery): Promise<number>
+  timeline(q: MediaQuery): Promise<TimelineBucket[]>
+  getMedia(id: number): Promise<MediaDetail | null>
+  setRating(ids: number[], rating: number): Promise<void>
+  setFlag(ids: number[], flag: Flag): Promise<void>
+  listCameras(): Promise<string[]>
+  listAlbums(): Promise<Album[]>
+  createAlbum(name: string): Promise<Album>
+  renameAlbum(id: number, name: string): Promise<void>
+  deleteAlbum(id: number): Promise<void>
+  addToAlbum(albumId: number, ids: number[]): Promise<void>
+  removeFromAlbum(albumId: number, ids: number[]): Promise<void>
+  trash(ids: number[]): Promise<TrashResult>
+  listTrashLog(): Promise<TrashLogEntry[]>
+  openExternal(id: number): Promise<void>
+  revealInFolder(id: number): Promise<void>
+  getStatus(): Promise<LibraryStatus>
+  listGroups(filter: { needsReview?: boolean }, offset: number, limit: number): Promise<GroupSummary[]>
+  countGroups(filter: { needsReview?: boolean }): Promise<number>
+  getGroup(id: number): Promise<GroupDetail | null>
+  setDecision(ids: number[], decision: Decision | null): Promise<void>
+  groupTogether(ids: number[]): Promise<void>
+  removeFromGroup(mediaId: number, groupId: number): Promise<void>
+  ungroup(groupId: number): Promise<void>
+  resetGroup(groupId: number): Promise<void>
+  getStrictness(): Promise<Strictness>
+  setStrictness(s: Strictness): Promise<void>
+  analyze(scope: AnalysisScope, mode: AnalysisMode): Promise<void>
+  pauseAnalysis(): Promise<void>
+  resumeAnalysis(): Promise<void>
+  cancelAnalysis(): Promise<void>
+  getAnalysisStatus(): Promise<AnalysisStatus>
+  reportActivity(): Promise<void>
+  rejectedIds(): Promise<number[]>
+  /** derivativesReady: false when the edited thumb/preview must be re-rendered (e.g. the file changed). */
+  getEdits(id: number): Promise<{ params: EditParams; version: number; derivativesReady: boolean } | null>
+  saveEdits(id: number, params: EditParams, previewJpeg: Uint8Array): Promise<number>
+  revertEdits(id: number): Promise<void>
+  /** Folder picker for exports; null when cancelled. */
+  chooseExportFolder(): Promise<string | null>
+  /** Write rendered PNG bytes as a new file (next to the original when dir is null). Never overwrites. */
+  exportImage(id: number, png: Uint8Array, opts: { format: ExportFormat; quality?: number; dir: string | null }): Promise<{ path: string }>
+  /** Reveal a file this session exported. */
+  revealExport(path: string): Promise<void>
+  getSettings(): Promise<AppSettings>
+  updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  openCrashFolder(): Promise<void>
+  cacheUsage(): Promise<{ bytes: number; files: number }>
+  cleanCache(): Promise<{ removed: number; freedBytes: number }>
+  countMissing(): Promise<number>
+  removeMissing(): Promise<number>
+  getUpdateStatus(): Promise<UpdateState>
+  /** The user pressed "Check now" (works even with automatic checks off). */
+  checkForUpdates(): Promise<void>
+  downloadUpdate(): Promise<void>
+  installUpdate(): Promise<void>
+  openReleasePage(): Promise<void>
+  appInfo(): Promise<{ version: string; platform: string; canSelfUpdate: boolean }>
+  /** Photos "keep best, delete others" would move to the trash: in every group, or in one. */
+  keepBestPlan(groupId?: number): Promise<{ groups: number; ids: number[] }>
+  /** Linked files (Live Photo videos, RAW files, sidecars) that would go to the trash with these items. */
+  trashSummary(ids: number[]): Promise<{ live: number; raw: number; other: number }>
+  /** Index of a media item in a query's order, or −1. */
+  mediaPosition(q: MediaQuery, id: number): Promise<number>
+  /** Directories of a library folder that hold items, with direct counts. */
+  listDirs(folderId: number): Promise<{ path: string; count: number }[]>
+  /** Library folder and directory of an item. */
+  locateMedia(id: number): Promise<{ folderId: number; dir: string } | null>
+  /** Open a directory of a library folder in Finder / Explorer. */
+  openFolder(folderId: number, dirPath: string): Promise<void>
+  getPathForFile(file: File): string
+}
+
+export interface PicxEventsApi {
+  onLibraryChanged(cb: () => void): () => void
+  onStatus(cb: (s: LibraryStatus) => void): () => void
+  onAnalysisStatus(cb: (s: AnalysisStatus) => void): () => void
+  onGroupsChanged(cb: () => void): () => void
+  onUpdateStatus(cb: (s: UpdateState) => void): () => void
+}
+
+export type PicxApi = PicxInvokeApi & PicxEventsApi
+
+export const INVOKE_METHODS = [
+  'addFolder', 'addFolderPath', 'removeFolder', 'listFolders', 'queryMedia', 'countMedia', 'timeline', 'getMedia',
+  'setRating', 'setFlag', 'listCameras', 'listAlbums', 'createAlbum', 'renameAlbum', 'deleteAlbum', 'addToAlbum',
+  'removeFromAlbum', 'trash', 'listTrashLog', 'openExternal', 'revealInFolder', 'getStatus', 'listGroups', 'countGroups',
+  'getGroup', 'setDecision', 'groupTogether', 'removeFromGroup', 'ungroup', 'resetGroup', 'getStrictness',
+  'setStrictness', 'analyze', 'pauseAnalysis', 'resumeAnalysis', 'cancelAnalysis', 'getAnalysisStatus',
+  'reportActivity', 'rejectedIds', 'getEdits', 'saveEdits', 'revertEdits',
+  'chooseExportFolder', 'exportImage', 'revealExport',
+  'getSettings', 'updateSettings', 'openCrashFolder', 'appInfo',
+  'cacheUsage', 'cleanCache', 'countMissing', 'removeMissing',
+  'getUpdateStatus', 'checkForUpdates', 'downloadUpdate', 'installUpdate', 'openReleasePage',
+  'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder'
+] as const satisfies readonly (keyof PicxInvokeApi)[]
+
+export type InvokeMethod = (typeof INVOKE_METHODS)[number]
+
+export const channel = (m: InvokeMethod): string => `picx:${m}`
+export const EVT_LIBRARY_CHANGED = 'picx:event:libraryChanged'
+export const EVT_STATUS = 'picx:event:status'
+export const EVT_ANALYSIS_STATUS = 'picx:event:analysisStatus'
+export const EVT_GROUPS_CHANGED = 'picx:event:groupsChanged'
+export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
+
+/** Errors crossing IPC lose their class; we encode a code in the message. */
+export const USER_ERRORS = {
+  alreadyIncluded: 'PICX_ALREADY_INCLUDED',
+  albumExists: 'PICX_ALBUM_EXISTS',
+  notFound: 'PICX_NOT_FOUND',
+  notAFolder: 'PICX_NOT_A_FOLDER'
+} as const

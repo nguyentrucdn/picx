@@ -1,0 +1,111 @@
+CREATE TABLE folders (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    added_at INTEGER NOT NULL,
+    online INTEGER NOT NULL DEFAULT 1
+  );
+CREATE TABLE media (
+    id INTEGER PRIMARY KEY,
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    path TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('photo','video')),
+    size INTEGER NOT NULL,
+    mtime_ms INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    orientation INTEGER,
+    taken_at INTEGER NOT NULL,
+    camera_make TEXT,
+    camera_model TEXT,
+    lat REAL,
+    lon REAL,
+    duration_ms INTEGER,
+    status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok','offline','missing')),
+    thumb_state TEXT NOT NULL DEFAULT 'pending' CHECK (thumb_state IN ('pending','ready','failed','unsupported')),
+    rating INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+    flag TEXT NOT NULL DEFAULT 'none' CHECK (flag IN ('none','pick','reject')),
+    indexed_at INTEGER NOT NULL
+  , search_text TEXT NOT NULL DEFAULT '');
+CREATE INDEX media_taken ON media(taken_at);
+CREATE INDEX media_hash ON media(content_hash, size);
+CREATE INDEX media_folder ON media(folder_id);
+CREATE TABLE companions (
+    id INTEGER PRIMARY KEY,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    path TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('live_video','raw','aae')),
+    size INTEGER,
+    mtime_ms INTEGER
+  );
+CREATE INDEX companions_media ON companions(media_id);
+CREATE TABLE albums (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+  );
+CREATE TABLE album_items (
+    album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (album_id, media_id)
+  );
+CREATE TABLE trash_log (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL,
+    companion_paths TEXT NOT NULL,
+    trashed_at INTEGER NOT NULL
+  );
+CREATE TABLE analysis (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    model_version INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok','failed')),
+    error TEXT,
+    embedding BLOB,
+    phash INTEGER,
+    sharpness REAL,
+    exposure REAL,
+    aesthetic REAL,
+    faces INTEGER,
+    eyes_open REAL,
+    face_sharpness REAL,
+    analyzed_at INTEGER NOT NULL
+  );
+CREATE TABLE groups (id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE TABLE group_members (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    rank INTEGER NOT NULL,
+    best INTEGER NOT NULL DEFAULT 0,
+    score REAL NOT NULL,
+    reason TEXT
+  );
+CREATE INDEX group_members_group ON group_members(group_id);
+CREATE TABLE review_decisions (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    decision TEXT NOT NULL CHECK (decision IN ('keep','reject','best')),
+    decided_at INTEGER NOT NULL
+  );
+CREATE TABLE group_constraints (
+    media_a INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    media_b INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('must_link','cannot_link')),
+    PRIMARY KEY (media_a, media_b),
+    CHECK (media_a < media_b)
+  );
+CREATE INDEX group_constraints_b ON group_constraints(media_b);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE group_best (
+    group_id INTEGER PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE
+  );
+CREATE TABLE edits (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    params TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+CREATE TABLE edit_version_seq (id INTEGER PRIMARY KEY CHECK (id = 1), last INTEGER NOT NULL);
+PRAGMA user_version = 4;

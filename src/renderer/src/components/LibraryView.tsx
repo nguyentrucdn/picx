@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { TimelineBucket } from '@shared/types'
+import { useLibraryData } from '../lib/hooks'
+import { MediaPages } from '../lib/mediaPages'
+import { useApp } from '../store'
+import { SearchBar } from './SearchBar'
+import { SelectionActions } from './SelectionActions'
+import { TimelineGrid } from './TimelineGrid'
+import { Viewer } from './Viewer'
+
+export function LibraryView(props: {
+  toolbarExtra?: React.ReactNode
+  /** Always shown in the toolbar (toolbarExtra only shows with a selection). */
+  toolbarStart?: React.ReactNode
+  onBack?: () => void
+}): React.JSX.Element {
+  const query = useApp((s) => s.query)
+  const title = useApp((s) => s.title)
+  const selection = useApp((s) => s.selection)
+  const viewerIndex = useApp((s) => s.viewerIndex)
+  const qKey = JSON.stringify(query)
+  const headers = query.albumId == null
+  const pages = useMemo(() => new MediaPages(query), [qKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [lastViewed, setLastViewed] = useState<number | null>(null)
+
+  // While the viewer is open the list is frozen, so the photo on screen (and the one a rating
+  // applies to) cannot shift when scans add items; it refreshes when the viewer closes.
+  const viewerOpen = useRef(false)
+  const deferred = useRef(false)
+  const [frozenCount, setFrozenCount] = useState(0)
+
+  const [data, reload] = useLibraryData<{ buckets: TimelineBucket[]; count: number } | null>(
+    async () => {
+      if (viewerOpen.current) deferred.current = true
+      else pages.invalidate()
+      if (headers) {
+        const buckets = await window.picx.timeline(query)
+        return { buckets, count: buckets.reduce((n, b) => n + b.count, 0) }
+      }
+      const count = await window.picx.countMedia(query)
+      return { buckets: [{ key: '', count }], count }
+    },
+    [qKey],
+    null
+  )
+
+  // After "Show folder": scroll to the item once this grid's data is in.
+  const focusId = useApp((s) => s.focusId)
+  useEffect(() => {
+    if (focusId == null || !data) return
+    let alive = true
+    void window.picx.mediaPosition(query, focusId).then((i) => {
+      if (!alive) return
+      if (i >= 0) setLastViewed(i)
+      useApp.setState({ focusId: null })
+    })
+    return () => {
+      alive = false
+    }
+  }, [focusId, data, qKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (viewerIndex != null) {
+      if (!viewerOpen.current) setFrozenCount(data?.count ?? 0)
+      viewerOpen.current = true
+      setLastViewed(viewerIndex)
+    } else if (viewerOpen.current) {
+      viewerOpen.current = false
+      if (deferred.current) {
+        deferred.current = false
+        reload()
+      }
+    }
+  }, [viewerIndex]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="main">
+      <div className="toolbar">
+        {props.onBack && (
+          <button className="ghost" onClick={props.onBack} title="Back">
+            ‹
+          </button>
+        )}
+        <h1 title={title}>{title.length > 60 ? '…' + title.slice(-58) : title}</h1>
+        <span className="count">
+          {data ? `${data.count.toLocaleString()} items` : ''}
+          {selection.size > 0 && ` · ${selection.size} selected`}
+        </span>
+        {props.toolbarStart}
+        <div className="spacer" />
+        <SelectionActions>{props.toolbarExtra}</SelectionActions>
+        <SearchBar />
+      </div>
+      {data && data.count === 0 ? (
+        <div className="empty">Nothing here yet.</div>
+      ) : (
+        data && (
+          <TimelineGrid
+            pages={pages}
+            buckets={data.buckets}
+            headers={headers}
+            scrollToIndex={viewerIndex == null ? lastViewed : null}
+          />
+        )
+      )}
+      {viewerIndex != null && data && <Viewer pages={pages} count={frozenCount || data.count} />}
+    </div>
+  )
+}

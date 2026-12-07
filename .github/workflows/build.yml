@@ -1,0 +1,55 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest = Apple Silicon, macos-15-intel = Intel
+        os: [macos-latest, macos-15-intel, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - run: npm run licenses
+      - run: npm run engine:setup
+      - run: npm run engine:test
+      - run: npm test
+      - run: npm run build
+      - name: e2e (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npx playwright test
+      - name: e2e
+        if: runner.os != 'Linux'
+        run: npx playwright test
+        env:
+          # GitHub's Intel Macs have no GPU Chromium will use; the WebGL2 editor tests skip there (see e2e/webgl.ts).
+          PICX_E2E_NO_GPU: ${{ matrix.os == 'macos-15-intel' && '1' || '' }}
+      - name: package
+        run: |
+          npm run engine:build
+          npm run engine:check
+          npx electron-builder --publish never
+          node scripts/check-packaged-app.mjs
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: picx-${{ matrix.os }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error

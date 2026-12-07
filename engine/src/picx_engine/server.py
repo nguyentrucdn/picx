@@ -1,0 +1,106 @@
+"""Newline-delimited JSON-RPC over stdio."""
+
+import json
+import sys
+import threading
+import time
+
+from .runner import CRASH_ERROR, Job, ModelsUnavailable, Runner
+
+EXIT_MODELS_BROKEN = 3
+from .store import Store
+
+
+class Server:
+    def __init__(self, db: str, cache_dir: str, models_dir: str, idle_timeout: float, skip: list[int]):
+        self.out_lock = threading.Lock()
+        self.store = Store(db, cache_dir)
+        self.runner = Runner(self.store, Store(db, cache_dir), models_dir, self.emit)
+        self.idle_timeout = idle_timeout
+        self.stop = threading.Event()
+        self.runner.skip = set(skip)
+        for mid in skip:
+            row = self.store.con.execute("SELECT content_hash FROM media WHERE id = ?", (mid,)).fetchone()
+            if row:
+                self.store.save_failed(mid, row[0], CRASH_ERROR)
+
+    def emit(self, msg: dict) -> None:
+        with self.out_lock:
+            sys.stdout.write(json.dumps(msg) + "\n")
+            sys.stdout.flush()
+
+    def handle(self, line: str) -> None:
+        try:
+            req = json.loads(line)
+            rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
+        except (json.JSONDecodeError, AttributeError) as e:
+            self.emit({"event": "error", "message": f"bad request: {e}"})
+            return
+        try:
+            result = self.dispatch(method, params)
+            self.emit({"id": rid, "result": result})
+        except Exception as e:  # noqa: BLE001
+            self.emit({"id": rid, "error": f"{type(e).__name__}: {e}"})
+
+    def dispatch(self, method: str, p: dict):
+        r = self.runner
+        if method == "analyze":
+            ids = p.get("ids")
+            mode = p.get("mode", "auto")
+            if mode not in ("auto", "regroup", "full"):
+                raise ValueError(f"unknown mode {mode}")
+            since = p.get("since")
+            job = Job(
+                tuple(sorted(int(i) for i in ids)) if ids is not None else None,
+                mode,
+                bool(p.get("foreground", False)),
+                int(since) if since is not None else None,
+            )
+            return {"queued": r.submit(job)}
+        if method == "pause":
+            r.pause()
+            return {}
+        if method == "resume":
+            r.resume()
+            return {}
+        if method == "cancel":
+            r.cancel()
+            return {}
+        if method == "status":
+            return r.status()
+        if method == "shutdown":
+            self.stop.set()
+            r.cancel()
+            return {}
+        raise ValueError(f"unknown method {method}")
+
+    def read_loop(self) -> None:
+        for line in sys.stdin:
+            if line.strip():
+                self.handle(line)
+            if self.stop.is_set():
+                break
+        self.stop.set()
+        self.runner.cancel()
+
+    def serve(self) -> int:
+        threading.Thread(target=self.read_loop, daemon=True).start()
+        idle_since = time.monotonic()
+        while not self.stop.is_set():
+            job = self.runner.next_job(timeout=0.5)
+            if job is None:
+                if self.runner.status()["state"] == "idle" and time.monotonic() - idle_since > self.idle_timeout:
+                    self.emit({"event": "idle"})
+                    return 0
+                continue
+            try:
+                self.runner.run(job)
+            except ModelsUnavailable as e:
+                self.emit({"event": "error", "fatal": True, "message": f"models unavailable: {e}"})
+                return EXIT_MODELS_BROKEN
+            except Exception as e:  # noqa: BLE001
+                self.emit({"event": "error", "message": f"{type(e).__name__}: {e}"})
+            finally:
+                self.runner.finish()
+                idle_since = time.monotonic()
+        return 0

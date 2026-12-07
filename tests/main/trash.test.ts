@@ -1,0 +1,79 @@
+import { readdirSync, readFileSync, statSync } from 'fs'
+import { join } from 'path'
+import { describe, expect, test } from 'vitest'
+import { addFolder } from '../../src/main/library/folders'
+import { getById } from '../../src/main/library/media'
+import { listTrashLog, trashMedia, trashSummary } from '../../src/main/trash'
+import { insert, memDb } from '../helpers/db'
+
+function setup() {
+  const db = memDb()
+  const { folder } = addFolder(db, '/lib')
+  const live = insert(db, folder.id, { path: '/lib/IMG_1.heic', name: 'IMG_1.heic' })
+  db.prepare("INSERT INTO companions (media_id, path, role) VALUES (?, '/lib/IMG_1.mov', 'live_video')").run(live)
+  db.prepare("INSERT INTO companions (media_id, path, role) VALUES (?, '/lib/IMG_1.dng', 'raw')").run(live)
+  const plain = insert(db, folder.id, { path: '/lib/b.jpg', name: 'b.jpg' })
+  return { db, live, plain }
+}
+
+describe('trashMedia', () => {
+  test('trashes companions then the primary, removes the row and logs it', async () => {
+    const { db, live } = setup()
+    const calls: string[] = []
+    const r = await trashMedia(db, [live], async (p) => void calls.push(p))
+    expect(calls).toEqual(['/lib/IMG_1.dng', '/lib/IMG_1.mov', '/lib/IMG_1.heic'])
+    expect(r).toEqual({ trashed: [live], failed: [] })
+    expect(getById(db, live)).toBeNull()
+    const log = listTrashLog(db)
+    expect(log).toHaveLength(1)
+    expect(log[0].path).toBe('/lib/IMG_1.heic')
+    expect(log[0].companionPaths).toEqual(['/lib/IMG_1.dng', '/lib/IMG_1.mov'])
+  })
+
+  test('a failing item is reported and kept; the others are still trashed', async () => {
+    const { db, live, plain } = setup()
+    const r = await trashMedia(db, [live, plain], async (p) => {
+      if (p === '/lib/IMG_1.mov') throw new Error('no trash on this volume')
+    })
+    expect(r.trashed).toEqual([plain])
+    expect(r.failed).toEqual([{ id: live, path: '/lib/IMG_1.heic', error: 'no trash on this volume' }])
+    expect(getById(db, live)).not.toBeNull()
+    expect(getById(db, plain)).toBeNull()
+    expect(listTrashLog(db).map((e) => e.path)).toEqual(['/lib/b.jpg'])
+  })
+
+  test('unknown ids are ignored', async () => {
+    const { db } = setup()
+    expect(await trashMedia(db, [999], async () => {})).toEqual({ trashed: [], failed: [] })
+  })
+
+  test('trashSummary counts linked files by role, across many ids', () => {
+    const { db, live, plain } = setup()
+    const many = [...Array.from({ length: 1200 }, (_, i) => 10_000 + i), live, plain]
+    expect(trashSummary(db, many)).toEqual({ live: 1, raw: 1, other: 0 })
+    expect(trashSummary(db, [])).toEqual({ live: 0, raw: 0, other: 0 })
+  })
+
+  test('main-process source never deletes files directly', () => {
+    const files: string[] = []
+    const walk = (d: string): void => {
+      for (const f of readdirSync(d)) {
+        const p = join(d, f)
+        if (statSync(p).isDirectory()) walk(p)
+        else if (p.endsWith('.ts')) files.push(p)
+      }
+    }
+    walk(join(__dirname, '../../src/main'))
+    const offenders = files.filter((f) => {
+      const src = readFileSync(f, 'utf8')
+      // These only remove their own temp/cache files under userData, never library files;
+      // export.ts removes only its own `*.picx-tmp` files (guarded in removeOwnTemp).
+      if (f.endsWith(join('thumbs', 'render.ts')) || f.endsWith(join('main', 'paths.ts'))) return false
+      if (f.endsWith(join('main', 'export.ts'))) return false
+      // cacheUpkeep.ts removes only files under <userData>/cache (guarded by a prefix check).
+      if (f.endsWith(join('main', 'cacheUpkeep.ts'))) return false
+      return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)
+    })
+    expect(offenders).toEqual([])
+  })
+})

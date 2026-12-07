@@ -1,0 +1,152 @@
+export type MediaKind = 'photo' | 'video'
+export type Flag = 'none' | 'pick' | 'reject'
+export type MediaStatus = 'ok' | 'offline' | 'missing'
+export type ThumbState = 'pending' | 'ready' | 'failed' | 'unsupported'
+export type CompanionRole = 'live_video' | 'raw' | 'aae'
+
+export interface Folder {
+  id: number
+  path: string
+  online: boolean
+}
+
+export interface MediaItem {
+  id: number
+  name: string
+  kind: MediaKind
+  width: number | null
+  height: number | null
+  takenAt: number
+  rating: number
+  flag: Flag
+  thumbState: ThumbState
+  durationMs: number | null
+  companionRoles: CompanionRole[]
+  status: MediaStatus
+  /** Similar-photo group this item belongs to (null when ungrouped) and that group's size. */
+  groupId: number | null
+  groupSize: number
+  /** 0 when unedited; otherwise the current edit version (keys the edited thumbnails). */
+  editVersion: number
+}
+
+export interface MediaDetail extends MediaItem {
+  path: string
+  size: number
+  cameraMake: string | null
+  cameraModel: string | null
+  lat: number | null
+  lon: number | null
+  orientation: number | null
+  companions: { path: string; role: CompanionRole }[]
+}
+
+export interface MediaQuery {
+  text?: string
+  kind?: MediaKind
+  folderId?: number
+  /** One directory of the library folder (`folderId`), path ending with its separator. */
+  dirPath?: string
+  /** With dirPath: include everything below that directory. */
+  recursive?: boolean
+  /** Items in the same directory as this media id (not subfolders). */
+  dirOf?: number
+  albumId?: number
+  minRating?: number
+  flag?: Flag
+  dateFrom?: number
+  dateTo?: number
+  camera?: string
+  /** Only photos with saved edits. */
+  edited?: boolean
+  sort: 'taken_desc' | 'taken_asc'
+  /** Collapse similar-photo groups to their best photo. */
+  stacks?: boolean
+}
+
+export interface TimelineBucket {
+  key: string
+  count: number
+}
+
+export interface Album {
+  id: number
+  name: string
+  count: number
+  coverId: number | null
+}
+
+export interface TrashResult {
+  trashed: number[]
+  failed: { id: number; path: string; error: string }[]
+}
+
+export interface TrashLogEntry {
+  id: number
+  path: string
+  companionPaths: string[]
+  trashedAt: number
+}
+
+export type Decision = 'keep' | 'reject' | 'best'
+export type Strictness = 'strict' | 'normal' | 'loose'
+
+export interface GroupSummary {
+  id: number
+  size: number
+  bestId: number
+  coverIds: number[]
+  takenAt: number
+  needsReview: boolean
+  edited: boolean
+}
+
+export interface GroupMember {
+  item: MediaItem
+  rank: number
+  score: number
+  reason: string | null
+  isBest: boolean
+  decision: Decision | null
+  isNew: boolean
+}
+
+export interface GroupDetail {
+  id: number
+  members: GroupMember[]
+  edited: boolean
+}
+
+export type AnalysisScope =
+  | { kind: 'library' }
+  | { kind: 'folder'; id: number }
+  | { kind: 'album'; id: number }
+  | { kind: 'ids'; ids: number[] }
+  | { kind: 'group'; id: number }
+
+export type AnalysisMode = 'auto' | 'regroup' | 'full'
+
+export interface AnalysisStatus {
+  available: boolean
+  state: 'idle' | 'running' | 'paused'
+  phase: 'analyzing' | 'grouping' | null
+  done: number
+  total: number
+  foreground: boolean
+}
+
+export type ExportFormat = 'jpeg' | 'png' | 'webp'
+
+export interface AppSettings {
+  autoAnalysis: boolean
+  groupingStrictness: Strictness
+  checkUpdates: boolean
+  crashReports: boolean
+}
+
+export type UpdateState =
+  | { state: 'idle' | 'checking' | 'none' }
+  | { state: 'available'; version: string; manual: boolean; url?: string }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'ready'; version: string }
+  | { state: 'error'; message: string }

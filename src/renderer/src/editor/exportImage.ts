@@ -1,0 +1,65 @@
+import { outputSize, type EditParams } from '@shared/edits'
+import { EditRenderer } from './renderer'
+
+export interface FullResRender {
+  bytes: Uint8Array
+  width: number
+  height: number
+  /** True when the graphics limit (not the chosen size) made the result smaller than full resolution. */
+  downscaled: boolean
+  /** The largest image side this computer's graphics can process. */
+  limit: number
+}
+
+const HARD_LIMIT = 16384
+
+/**
+ * Render `id`'s full-resolution source with `params` to PNG bytes. `maxSide` is the chosen size
+ * (null = original); `gpuLimit` overrides the graphics limit (tests).
+ */
+export async function renderFullRes(
+  id: number,
+  params: EditParams,
+  maxSide: number | null,
+  gpuLimit?: number
+): Promise<FullResRender> {
+  const img = new Image()
+  img.crossOrigin = 'anonymous'
+  img.src = `picx://fullres/${id}?t=${Date.now()}` // always the current file
+  await img.decode()
+  const canvas = new OffscreenCanvas(1, 1)
+  const r = new EditRenderer(canvas)
+  try {
+    const limit = Math.min(gpuLimit ?? r.maxTextureSize, HARD_LIMIT)
+    const nw = img.naturalWidth
+    const nh = img.naturalHeight
+    // The source texture itself must fit the limit.
+    const ss = Math.min(1, limit / Math.max(nw, nh))
+    const sw = Math.max(1, Math.round(nw * ss))
+    const sh = Math.max(1, Math.round(nh * ss))
+    const bitmap = await createImageBitmap(img, {
+      resizeWidth: sw,
+      resizeHeight: sh,
+      resizeQuality: 'high',
+      premultiplyAlpha: 'none'
+    })
+    // Output size at true full resolution, then capped by the chosen size and the graphics limit.
+    const full = outputSize(nw, nh, params)
+    const wanted = maxSide ? Math.min(1, maxSide / Math.max(full.w, full.h)) : 1
+    // never beyond the limit, nor beyond the (possibly reduced) source resolution
+    const capped = Math.min(wanted, limit / Math.max(full.w, full.h), ss)
+    const width = Math.max(1, Math.round(full.w * capped))
+    const height = Math.max(1, Math.round(full.h * capped))
+    r.setSource(bitmap, sw, sh)
+    try {
+      r.render(params, width, height)
+      r.verifyOutput(width, height)
+    } finally {
+      bitmap.close()
+    }
+    const blob = await canvas.convertToBlob({ type: 'image/png' })
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height, downscaled: capped < wanted - 1e-9, limit }
+  } finally {
+    r.dispose()
+  }
+}

@@ -1,0 +1,127 @@
+import { useEffect, useRef, useState } from 'react'
+import { useLibraryData } from '../lib/hooks'
+import { errorText, useApp } from '../store'
+import { TrashDialog } from './TrashDialog'
+
+/** Actions on the current selection: album membership (trash is added alongside). */
+export function SelectionActions(props: { children?: React.ReactNode }): React.JSX.Element | null {
+  const selection = useApp((s) => s.selection)
+  const albumId = useApp((s) => s.query.albumId)
+  const clear = useApp((s) => s.clearSelection)
+  const openEditor = useApp((s) => s.openEditor)
+  const [menu, setMenu] = useState(false)
+  const [newName, setNewName] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [albums] = useLibraryData(() => window.picx.listAlbums(), [], [])
+  const ref = useRef<HTMLDivElement>(null)
+  const [trashing, setTrashing] = useState<number[] | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.target instanceof HTMLInputElement || useApp.getState().viewerIndex != null || useApp.getState().editing) return
+      if ((e.key === 'Delete' || e.key === 'Backspace') && useApp.getState().selection.size) {
+        e.preventDefault()
+        setTrashing([...useApp.getState().selection])
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: MouseEvent): void => {
+      if (!ref.current?.contains(e.target as Node)) setMenu(false)
+    }
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [menu])
+
+  if (selection.size === 0) return null
+  const ids = [...selection]
+
+  const addTo = async (id: number): Promise<void> => {
+    await window.picx.addToAlbum(id, ids)
+    setMenu(false)
+  }
+
+  return (
+    <div className="sel-actions" ref={ref}>
+      <div className="menu-wrap">
+        <button onClick={() => setMenu((v) => !v)}>Add to album ▾</button>
+        {menu && (
+          <div className="menu" data-testid="album-menu">
+            {albums.map((a) => (
+              <button key={a.id} className="menu-item" onClick={() => addTo(a.id)}>
+                {a.name}
+              </button>
+            ))}
+            {newName == null ? (
+              <button className="menu-item accent" onClick={() => setNewName('')}>
+                + New album…
+              </button>
+            ) : (
+              <form
+                className="menu-new"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  try {
+                    const a = await window.picx.createAlbum(newName)
+                    await addTo(a.id)
+                    setNewName(null)
+                    setError(null)
+                  } catch (err) {
+                    setError(errorText(err))
+                  }
+                }}
+              >
+                <input autoFocus placeholder="Album name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                {error && <div className="error">{error}</div>}
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+      {albumId != null && (
+        <button
+          onClick={async () => {
+            await window.picx.removeFromAlbum(albumId, ids)
+            clear()
+          }}
+        >
+          Remove from album
+        </button>
+      )}
+      {ids.length > 1 && (
+        <button onClick={() => window.picx.groupTogether(ids).then(clear)} title="Put the selected photos in one similar group">
+          Group together
+        </button>
+      )}
+      {ids.length === 1 && (
+        <button
+          data-testid="edit-selection"
+          onClick={async () => {
+            const m = await window.picx.getMedia(ids[0])
+            if (m && m.kind === 'photo' && m.thumbState === 'ready') openEditor(m)
+          }}
+        >
+          Edit
+        </button>
+      )}
+      <button onClick={() => window.picx.analyze({ kind: 'ids', ids }, 'full')}>Analyse selection</button>
+      <button className="danger" onClick={() => setTrashing(ids)} title="Move to trash (Delete)">
+        Move to trash
+      </button>
+      {props.children}
+      {trashing && (
+        <TrashDialog
+          ids={trashing}
+          onDone={() => {
+            setTrashing(null)
+            clear()
+          }}
+        />
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,2 @@
+# Keep LF everywhere: tests compare text fixtures byte for byte, and Windows checkouts would otherwise turn them into CRLF.
+* text=auto eol=lf

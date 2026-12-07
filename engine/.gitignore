@@ -1,0 +1,8 @@
+models/clip_vision_q.onnx
+models/yunet.onnx
+models/*.part
+dist/
+build/
+.venv/
+__pycache__/
+*.spec

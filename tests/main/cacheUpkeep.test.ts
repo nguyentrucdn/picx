@@ -1,0 +1,90 @@
+import { existsSync } from 'fs'
+import { mkdir, utimes, writeFile } from 'fs/promises'
+import { dirname, join } from 'path'
+import { describe, expect, test } from 'vitest'
+import { DEFAULT_EDITS } from '../../src/shared/edits'
+import { cacheUsage, cleanCache, countMissing, removeMissing } from '../../src/main/cacheUpkeep'
+import { addFolder } from '../../src/main/library/folders'
+import { saveEdits } from '../../src/main/library/edits'
+import { editedPreviewPath, editedThumbPath, fullresPath, previewPath, thumbPath } from '../../src/main/paths'
+import { tmpDir } from '../fixtures/make'
+import { insert, memDb } from '../helpers/db'
+
+const put = async (p: string, bytes = 10): Promise<string> => {
+  await mkdir(dirname(p), { recursive: true })
+  await writeFile(p, Buffer.alloc(bytes))
+  return p
+}
+
+describe('cache upkeep', () => {
+  test('keeps what the library uses, removes orphans and old edit versions', async () => {
+    const ud = await tmpDir()
+    const db = memDb()
+    const { folder } = addFolder(db, '/lib')
+    const id = insert(db, folder.id, { contentHash: 'aa000001' })
+    const off = insert(db, folder.id, { path: '/lib/off.jpg', contentHash: 'bb000002' })
+    db.prepare("UPDATE media SET status = 'offline' WHERE id = ?").run(off)
+    const v1 = saveEdits(db, id, { ...DEFAULT_EDITS, contrast: 5 })
+    const v2 = saveEdits(db, id, { ...DEFAULT_EDITS, contrast: 9 })
+    const keep = [
+      await put(thumbPath(ud, 'aa000001')),
+      await put(previewPath(ud, 'aa000001')),
+      await put(fullresPath(ud, 'aa000001')),
+      await put(thumbPath(ud, 'bb000002')), // offline media keeps its cache
+      await put(editedThumbPath(ud, 'aa000001', v2)),
+      await put(editedPreviewPath(ud, 'aa000001', v2)),
+      await put(join(ud, 'cache', 'thumbs', 'aa', 'aa000001.webp.1234.tmp')), // fresh temp: a write in flight
+      await put(join(ud, 'library.db'))
+    ]
+    const gone = [
+      await put(thumbPath(ud, 'cc000003'), 100),
+      await put(previewPath(ud, 'cc000003'), 100),
+      await put(fullresPath(ud, 'dd000004'), 100),
+      await put(editedThumbPath(ud, 'aa000001', v1), 100),
+      await put(editedPreviewPath(ud, 'aa000001', v1), 100),
+      await put(join(ud, 'cache', 'previews', 'aa', 'old.jpg.5678.tmp'), 100)
+    ]
+    const old = new Date(Date.now() - 3 * 3600_000)
+    for (const p of gone) await utimes(p, old, old) // written well before the cleanup
+    expect(await cacheUsage(ud)).toEqual({ bytes: 7 * 10 + 6 * 100, files: 13 })
+    expect(await cleanCache(db, ud)).toEqual({ removed: 6, freedBytes: 600 })
+    for (const p of keep) expect(existsSync(p), p).toBe(true)
+    for (const p of gone) expect(existsSync(p), p).toBe(false)
+  })
+
+  test('files written while the cleanup runs (a photo being imported or an edit being saved) are kept', async () => {
+    const ud = await tmpDir()
+    const db = memDb()
+    // not in the database yet: its row and thumbnail are being written right now
+    const fresh = await put(thumbPath(ud, 'ee000005'))
+    const soon = new Date(Date.now() + 60_000)
+    await utimes(fresh, soon, soon)
+    const freshEdit = await put(editedThumbPath(ud, 'ee000005', 999))
+    await utimes(freshEdit, soon, soon)
+    expect(await cleanCache(db, ud)).toEqual({ removed: 0, freedBytes: 0 })
+    expect(existsSync(fresh)).toBe(true)
+    expect(existsSync(freshEdit)).toBe(true)
+  })
+
+  test('an empty or absent cache is fine', async () => {
+    const ud = await tmpDir()
+    expect(await cacheUsage(ud)).toEqual({ bytes: 0, files: 0 })
+    expect(await cleanCache(memDb(), ud)).toEqual({ removed: 0, freedBytes: 0 })
+  })
+
+  test('remove missing items deletes only missing rows, with their edits', () => {
+    const db = memDb()
+    const { folder } = addFolder(db, '/lib')
+    const a = insert(db, folder.id, { path: '/lib/a.jpg' })
+    const b = insert(db, folder.id, { path: '/lib/b.jpg' })
+    const c = insert(db, folder.id, { path: '/lib/c.jpg' })
+    db.prepare("UPDATE media SET status = 'missing' WHERE id = ?").run(b)
+    db.prepare("UPDATE media SET status = 'offline' WHERE id = ?").run(c)
+    saveEdits(db, b, { ...DEFAULT_EDITS, tint: 3 })
+    expect(countMissing(db)).toBe(1)
+    expect(removeMissing(db)).toBe(1)
+    expect(countMissing(db)).toBe(0)
+    expect((db.prepare('SELECT id FROM media ORDER BY id').all() as { id: number }[]).map((r) => r.id)).toEqual([a, c])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM edits').get()).toEqual({ n: 0 })
+  })
+})

@@ -1,0 +1,67 @@
+appId: app.picx.desktop
+productName: picx
+copyright: Copyright © 2026 picx contributors
+directories:
+  buildResources: build
+  output: dist
+files:
+  - 'out/**'
+  - 'package.json'
+  - '!**/.vscode/*'
+  - '!{src,tests,e2e,docs,scripts,engine}/**'
+asarUnpack:
+  - '**/node_modules/sharp/**'
+  - '**/node_modules/@img/**'
+extraResources:
+  - from: resources/heic
+    to: heic
+  - from: engine/dist/picx-engine
+    to: engine
+  - from: engine/models
+    to: engine-models
+    filter: ['*.onnx', 'NOTICE.md']
+  - from: resources/icon.png
+    to: icon.png
+win:
+  executableName: picx
+  target:
+    - nsis
+nsis:
+  artifactName: ${name}-${version}-${arch}-setup.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  category: public.app-category.photography
+  target:
+    # Built for the machine's own architecture only: sharp and the PyInstaller engine are native
+    # binaries, so arm64 and x64 are built on separate runners (release.yml).
+    - dmg
+    # the in-app updater installs macOS updates from the zip
+    - zip
+  # Signs with a Developer ID when one is available (CSC_LINK in CI, or the local keychain) and
+  # notarizes when APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID are set; otherwise both
+  # are skipped and the build is unsigned. See docs/RELEASING.md.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+dmg:
+  artifactName: ${name}-${version}-${arch}.${ext}
+linux:
+  target:
+    - AppImage
+    - deb
+  maintainer: picx contributors <noreply@picx.app>
+  category: Graphics
+  synopsis: Photo and video manager
+appImage:
+  artifactName: ${name}-${version}-${arch}.${ext}
+deb:
+  artifactName: ${name}_${version}_${arch}.${ext}
+npmRebuild: false
+publish:
+  provider: github
+  owner: nguyentrucdn
+  repo: picx
+  releaseType: draft

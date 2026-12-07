@@ -1,0 +1,246 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { renameSync, statSync } from 'fs'
+import { basename, dirname, extname, join } from 'path'
+import { channel, USER_ERRORS, type InvokeMethod, type PicxInvokeApi } from '@shared/api'
+import type { AppSettings } from '@shared/types'
+import {
+  addToAlbum, AlbumExistsError, createAlbum, deleteAlbum, listAlbums, removeFromAlbum, renameAlbum
+} from './library/albums'
+import { FolderOverlapError, libraryDirAllowed, listFolders } from './library/folders'
+import {
+  countMedia, getById, getDetail, listCameras, listDirs, listMedia, locateMedia, mediaPosition, setFlag, setRating, timeline
+} from './library/media'
+import type { AnalysisService } from './analysis'
+import {
+  countGroups, getGroup, getStrictness, groupTogether, keepBestPlan, listGroups, removeFromGroup, resetGroup, setDecision, setStrictness,
+  ungroup
+} from './library/groups'
+import { revertEdits } from './library/edits'
+import type { LibraryService } from './libraryService'
+import { EXPORT_EXT, exportRequest, exportTargetPath, writeExport } from './export'
+import { editStateFor, saveEditsAndDerivatives } from './paths'
+import { cacheUsage, cleanCache, countMissing, removeMissing } from './cacheUpkeep'
+import { getSettings, updateSettings } from './settings'
+import { RELEASES, type UpdateService } from './updates'
+import { listTrashLog, trashMedia, trashSummary } from './trash'
+
+type Handlers = { [K in InvokeMethod]?: (...args: Parameters<PicxInvokeApi[K]>) => ReturnType<PicxInvokeApi[K]> | Awaited<ReturnType<PicxInvokeApi[K]>> }
+
+function userError(err: unknown): never {
+  if (err instanceof FolderOverlapError) throw new Error(USER_ERRORS.alreadyIncluded)
+  if (err instanceof AlbumExistsError) throw new Error(USER_ERRORS.albumExists)
+  throw err
+}
+
+export interface IpcHooks {
+  onSettingsChanged?(now: AppSettings, before: AppSettings): void
+  canSelfUpdate?(): boolean
+  updates?: UpdateService
+}
+
+let testTrashSeq = 0
+/** The OS trash; end-to-end tests set PICX_TEST_TRASH_DIR so test files never land in the real trash. */
+async function trashItem(path: string): Promise<void> {
+  const dir = app.isPackaged ? undefined : process.env.PICX_TEST_TRASH_DIR
+  if (!dir) return shell.trashItem(path)
+  renameSync(path, join(dir, `${Date.now()}-${++testTrashSeq}-${basename(path)}`))
+}
+
+export function registerIpc(svc: LibraryService, analysis: AnalysisService, extra: Handlers = {}, hooks: IpcHooks = {}): void {
+  const db = svc.db
+  const exported = new Set<string>()
+  const chosenDirs = new Set<string>()
+  const pathOf = (id: number): string => {
+    const m = getById(db, id)
+    if (!m) throw new Error(USER_ERRORS.notFound)
+    return m.path
+  }
+  const handlers: Handlers = {
+    addFolder: async () => {
+      const win = BrowserWindow.getFocusedWindow()
+      const r = win
+        ? await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })
+        : await dialog.showOpenDialog({ properties: ['openDirectory'] })
+      if (r.canceled || !r.filePaths[0]) return null
+      return svc.addFolderPath(r.filePaths[0]).catch(userError)
+    },
+    addFolderPath: (path) => svc.addFolderPath(path).catch(userError),
+    removeFolder: (id) => svc.removeFolder(id),
+    listFolders: () => listFolders(db),
+    queryMedia: (q, offset, limit) => listMedia(db, q, offset, Math.min(limit, 2000)),
+    countMedia: (q) => countMedia(db, q),
+    mediaPosition: (q, id) => mediaPosition(db, q, id),
+    listDirs: (folderId) => listDirs(db, folderId),
+    locateMedia: (id) => locateMedia(db, id),
+    timeline: (q) => timeline(db, q),
+    getMedia: (id) => getDetail(db, id),
+    setRating: (ids, rating) => {
+      setRating(db, ids, rating)
+      svc.changed()
+    },
+    setFlag: (ids, flag) => {
+      setFlag(db, ids, flag)
+      svc.changed()
+    },
+    listCameras: () => listCameras(db),
+    listAlbums: () => listAlbums(db),
+    createAlbum: async (name) => {
+      try {
+        return createAlbum(db, name)
+      } catch (e) {
+        return userError(e)
+      } finally {
+        svc.changed()
+      }
+    },
+    renameAlbum: async (id, name) => {
+      try {
+        renameAlbum(db, id, name)
+      } catch (e) {
+        userError(e)
+      }
+      svc.changed()
+    },
+    deleteAlbum: (id) => {
+      deleteAlbum(db, id)
+      svc.changed()
+    },
+    addToAlbum: (albumId, ids) => {
+      addToAlbum(db, albumId, ids)
+      svc.changed()
+    },
+    removeFromAlbum: (albumId, ids) => {
+      removeFromAlbum(db, albumId, ids)
+      svc.changed()
+    },
+    openExternal: async (id) => {
+      const err = await shell.openPath(pathOf(id))
+      if (err) throw new Error(err)
+    },
+    revealInFolder: (id) => shell.showItemInFolder(pathOf(id)),
+    openFolder: async (folderId, dirPath) => {
+      // Only directories inside a library folder, and only ones that exist.
+      const folder = listFolders(db).find((f) => f.id === folderId)
+      if (!folder || !libraryDirAllowed(folder.path, dirPath)) throw new Error(USER_ERRORS.notFound)
+      if (!statSync(dirPath, { throwIfNoEntry: false })?.isDirectory()) throw new Error(USER_ERRORS.notFound)
+      const err = await shell.openPath(dirPath)
+      if (err) throw new Error(err)
+    },
+    trash: async (ids) => {
+      const r = await trashMedia(db, ids, trashItem)
+      svc.changed()
+      return r
+    },
+    listTrashLog: () => listTrashLog(db),
+    trashSummary: (ids) => trashSummary(db, ids),
+    keepBestPlan: (groupId) => keepBestPlan(db, groupId),
+    getStatus: () => svc.status,
+    getEdits: (id) => editStateFor(db, svc.userData, id),
+    saveEdits: async (id, params, previewJpeg) => {
+      if (!getById(db, id)) throw new Error(USER_ERRORS.notFound)
+      const version = await saveEditsAndDerivatives(db, svc.userData, id, params, Buffer.from(previewJpeg))
+      svc.changed()
+      return version
+    },
+    chooseExportFolder: async () => {
+      const win = BrowserWindow.getFocusedWindow()
+      const opts = { properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] }
+      const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      if (r.canceled || !r.filePaths[0]) return null
+      chosenDirs.add(r.filePaths[0])
+      return r.filePaths[0]
+    },
+    exportImage: async (id, png, opts) => {
+      const m = getById(db, id)
+      if (!m) throw new Error(USER_ERRORS.notFound)
+      const req = exportRequest(opts, dirname(m.path), chosenDirs)
+      if (!statSync(req.dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error('PICX_EXPORT_FAILED: That folder no longer exists.')
+      const target = await exportTargetPath(req.dir, basename(m.path, extname(m.path)), EXPORT_EXT[req.format])
+      // no copy of the (possibly huge) rendered image: view the IPC buffer as-is
+      const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength)
+      const r = await writeExport(m.path, bytes, target, req.format, req.quality)
+      exported.add(r.path)
+      return r
+    },
+    revealExport: async (path) => {
+      if (exported.has(path)) shell.showItemInFolder(path)
+    },
+    revertEdits: (id) => {
+      revertEdits(db, id)
+      svc.changed()
+    },
+    listGroups: (filter, offset, limit) => listGroups(db, filter, offset, Math.min(limit, 500)),
+    countGroups: (filter) => countGroups(db, filter),
+    getGroup: (id) => getGroup(db, id),
+    setDecision: (ids, decision) => {
+      setDecision(db, ids, decision)
+      svc.changed()
+      analysis.emit('groupsChanged')
+    },
+    groupTogether: async (ids) => {
+      groupTogether(db, ids)
+      await analysis.analyze({ kind: 'library' }, 'regroup')
+    },
+    removeFromGroup: async (mediaId, groupId) => {
+      removeFromGroup(db, mediaId, groupId)
+      await analysis.analyze({ kind: 'library' }, 'regroup')
+    },
+    ungroup: async (groupId) => {
+      ungroup(db, groupId)
+      await analysis.analyze({ kind: 'library' }, 'regroup')
+    },
+    resetGroup: async (groupId) => {
+      resetGroup(db, groupId)
+      await analysis.analyze({ kind: 'library' }, 'regroup')
+    },
+    getSettings: () => getSettings(db),
+    updateSettings: async (patch) => {
+      const before = getSettings(db)
+      const after = updateSettings(db, patch)
+      if (after.groupingStrictness !== before.groupingStrictness) await analysis.analyze({ kind: 'library' }, 'regroup')
+      hooks.onSettingsChanged?.(after, before)
+      return after
+    },
+    cacheUsage: () => cacheUsage(svc.userData),
+    cleanCache: () => cleanCache(db, svc.userData),
+    countMissing: () => countMissing(db),
+    removeMissing: () => {
+      const n = removeMissing(db)
+      if (n) svc.changed()
+      return n
+    },
+    getUpdateStatus: () => hooks.updates?.state ?? { state: 'idle' },
+    checkForUpdates: async () => {
+      await hooks.updates?.check(true)
+    },
+    downloadUpdate: async () => {
+      await hooks.updates?.download()
+    },
+    installUpdate: async () => hooks.updates?.install(),
+    openReleasePage: async () => {
+      const s = hooks.updates?.state
+      await shell.openExternal(s?.state === 'available' && s.url?.startsWith(RELEASES + '/') ? s.url : RELEASES)
+    },
+    openCrashFolder: async () => {
+      await shell.openPath(app.getPath('crashDumps'))
+    },
+    appInfo: () => ({ version: app.getVersion(), platform: process.platform, canSelfUpdate: hooks.canSelfUpdate?.() ?? false }),
+    getStrictness: () => getStrictness(db),
+    setStrictness: async (s) => {
+      setStrictness(db, s)
+      await analysis.analyze({ kind: 'library' }, 'regroup')
+    },
+    analyze: (scope, mode) => analysis.analyze(scope, mode, true),
+    pauseAnalysis: () => analysis.pause(),
+    resumeAnalysis: () => analysis.resume(),
+    cancelAnalysis: () => analysis.cancel(),
+    getAnalysisStatus: () => analysis.status,
+    reportActivity: () => analysis.reportActivity(),
+    rejectedIds: () =>
+      (db.prepare("SELECT rd.media_id AS id FROM review_decisions rd JOIN media m ON m.id = rd.media_id WHERE rd.decision = 'reject' AND m.status = 'ok'").all() as { id: number }[]).map((r) => r.id),
+    ...extra
+  }
+  for (const [name, fn] of Object.entries(handlers)) {
+    ipcMain.handle(channel(name as InvokeMethod), (_e, ...args) => (fn as (...a: unknown[]) => unknown)(...args))
+  }
+}
