@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GroupDetail, GroupSummary, Strictness } from '@shared/types'
 import { useAnalysisStatus, useGroupsVersion } from '../lib/analysis'
-import { useApp } from '../store'
+import { useApp, type View } from '../store'
 import { GroupReview } from './GroupReview'
 import { Confirm } from './Confirm'
 import { TrashDialog } from './TrashDialog'
 
 const PAGE = 200
+const PLACE: Partial<Record<View, string>> = { library: 'Library', folders: 'Folders', albums: 'album' }
 
 export function SimilarView(): React.JSX.Element {
   const openGroupId = useApp((s) => s.openGroupId)
   const openGroup = useApp((s) => s.openGroup)
+  const from = useApp((s) => s.reviewFrom)
+  const back = useApp((s) => s.backFromReview)
   const status = useAnalysisStatus()
   const groupsVersion = useGroupsVersion()
   const similarAll = useApp((s) => s.similarAll)
@@ -51,11 +54,25 @@ export function SimilarView(): React.JSX.Element {
     if (!listed && (openGroupId == null || toReview) && groups[0]) openGroup(groups[0].id)
   }, [groups, openGroupId, toReview, openGroup])
 
+  // Opened from the Library or a folder and the group changed under us: regrouping gives groups new ids, so follow its
+  // photos to their group now; when they are in none any more, go back to where the user came from.
+  const members = useRef<number[]>([])
+  const followOrLeave = async (alive: () => boolean): Promise<void> => {
+    for (const id of members.current) {
+      const m = await window.picx.getMedia(id)
+      if (!alive()) return
+      if (m?.groupId != null && m.groupSize > 1) return openGroup(m.groupId)
+    }
+    back()
+  }
+
   useEffect(() => {
     if (openGroupId == null) return setDetail(null)
     let alive = true
     window.picx.getGroup(openGroupId).then((d) => {
       if (!alive) return
+      if (d) members.current = d.members.map((m) => m.item.id)
+      else if (useApp.getState().reviewFrom) return void followOrLeave(() => alive)
       setDetail(d)
       // The group dissolved in a regroup: move on to the first listed group.
       if (!d && groups?.length) openGroup(groups[0].id)
@@ -81,7 +98,7 @@ export function SimilarView(): React.JSX.Element {
       ids: plan.ids,
       title: `Move ${n} photo${n > 1 ? 's' : ''} from ${plan.groups} group${plan.groups > 1 ? 's' : ''} to the trash?`,
       note: 'The best photo and any you marked Keep stay.',
-      then: groupId == null ? undefined : next
+      then: groupId == null ? undefined : from ? back : next
     })
   }
 
@@ -103,6 +120,11 @@ export function SimilarView(): React.JSX.Element {
   return (
     <div className="main">
       <div className="toolbar">
+        {from && (
+          <button onClick={back} title="Back to where you opened this group">
+            ‹ Back to {PLACE[from.view] ?? 'photos'}
+          </button>
+        )}
         <h1>Similar photos</h1>
         <div className="segmented" role="group" aria-label="Grouping strictness">
           {(['strict', 'normal', 'loose'] as Strictness[]).map((s) => (
@@ -189,7 +211,7 @@ export function SimilarView(): React.JSX.Element {
               </button>
             )}
           </div>
-          {detail && <GroupReview group={detail} onNext={next} onChanged={refresh} onKeepBest={() => void keepBest(detail.id)} />}
+          {detail && <GroupReview group={detail} startId={from?.itemId} onNext={next} onAccepted={from ? back : next} onChanged={refresh} onKeepBest={() => void keepBest(detail.id)} />}
         </div>
       )}
       {trashing && (

@@ -1,6 +1,7 @@
 import type { TrashLogEntry, TrashResult } from '@shared/types'
 import type { Db } from './db/db'
 import { forChunks, getById } from './library/media'
+import { markTrashed } from './phone/records'
 
 /**
  * Move media (and their companion files) to the OS trash via the injected `trashItem`
@@ -30,6 +31,7 @@ export async function trashMedia(
       JSON.stringify(companions),
       Date.now()
     )
+    markTrashed(db, id) // a photo copied from a phone is now offered for removal from the phone
     db.prepare('DELETE FROM media WHERE id = ?').run(id)
     result.trashed.push(id)
   }
@@ -45,8 +47,8 @@ export function listTrashLog(db: Db, limit = 1000): TrashLogEntry[] {
 }
 
 /** Linked files that would go to the trash with these items, by kind (one query per 500 ids). */
-export function trashSummary(db: Db, ids: number[]): { live: number; raw: number; other: number } {
-  const s = { live: 0, raw: 0, other: 0 }
+export function trashSummary(db: Db, ids: number[]): { live: number; raw: number; original: number; other: number } {
+  const s = { live: 0, raw: 0, original: 0, other: 0 }
   forChunks(ids, (chunk, ph) => {
     for (const r of db.prepare(`SELECT role, count(*) AS n FROM companions WHERE media_id IN (${ph}) GROUP BY role`).all(...chunk) as {
       role: string
@@ -54,6 +56,7 @@ export function trashSummary(db: Db, ids: number[]): { live: number; raw: number
     }[]) {
       if (r.role === 'live_video') s.live += r.n
       else if (r.role === 'raw') s.raw += r.n
+      else if (r.role === 'original') s.original += r.n
       else s.other += r.n
     }
   })

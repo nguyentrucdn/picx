@@ -91,13 +91,19 @@ A throwaway Swift command-line tool using Apple's ImageCaptureCore (what Image C
 **Photos the laptop already has** *(my call)*
 - On the first connection, a phone item whose full-file SHA-256 matches a file already in the picx library (any folder,
   e.g. an earlier manual import) is **not copied again**; the phone record links to that existing library item, so
-  deleting it in picx carries over to the phone like any archive item.
+  deleting it in picx carries over to the phone like any archive item. *(Review fix:)* only for single-file items — a
+  photo with several files (edit, original, Live video, AAE) is always copied whole, since a library copy of one file
+  is not an archive of the others. A link holds only while the library file has the same content (content hash and
+  size); a different photo later stored at the same path never stands in for the phone photo.
 
 **One photo = one asset group** *(my call)*
 - The unit for pairing, copying-as-a-whole and phone deletion is the iPhone asset: every file sharing the asset number
   in the same phone folder — `IMG_E4139.*` (edited render, photo and Live Photo video), `IMG_4139.*` (original photo,
   Live Photo video, HEIC or JPG) and `IMG_4139.AAE` / `IMG_O4139.AAE`. The spike's phone shoots JPG ("Most
   Compatible"), but HEIC and Live Photos must group the same way. Large standalone videos remain their own item.
+- *(Review fix:)* On the laptop, `IMG_<n>` is treated as the original of `IMG_E<n>` only with evidence — the iPhone's
+  edit file (`IMG_<n>.AAE` / `IMG_O<n>.AAE`) is in the folder and both photos carry the same capture time (copies get
+  the capture time as their file date). Other cameras also write `IMG_<n>`; without the evidence both stay photos.
 
 **Edited pairs, on the laptop**
 - An iPhone edited pair is shown as **one** photo: the edited version (`IMG_E…`) is what the grid, viewer and Similar
@@ -179,3 +185,11 @@ A throwaway Swift command-line tool using Apple's ImageCaptureCore (what Image C
 Exact sidebar/banner styling and copy beyond the sentences above, progress UI details, helper protocol field names,
 DB table shape for phone records, how the fake helper is wired, retry/back-off on transient USB errors, the
 universal-binary build details.
+
+## Real-device results (user's iPhone, 2026-12-07)
+
+- Copy: 217 files (65 items, 52 edit/original pairs, 100 AAE files), all linked to library photos, no duplicates.
+- ImageCaptureCore ignores hidden `savedFilename`s; downloads go to a private temp folder and are moved into place.
+- AAE files are not in `mediaFiles`; they are sidecars of their photo and are added to the catalog by the helper.
+- An unlock is not reported to a waiting session; the helper re-opens it every few seconds.
+- Removal of a throwaway photo: confirmed by the user. Not yet checked: removing an edited photo; the Hidden album.

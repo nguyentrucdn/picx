@@ -9,3 +9,5 @@ test-results
 playwright-report
 .vite
 dist-next/
+native/phone-mac/dist/
+*.tsbuildinfo

@@ -1,6 +1,6 @@
 import type {
   Album, AppSettings, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
-  MediaItem, MediaQuery, Strictness, TimelineBucket, TrashLogEntry, TrashResult
+  MediaItem, MediaQuery, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { EditParams } from './edits'
 
@@ -78,7 +78,7 @@ export interface PicxInvokeApi {
   /** Photos "keep best, delete others" would move to the trash: in every group, or in one. */
   keepBestPlan(groupId?: number): Promise<{ groups: number; ids: number[] }>
   /** Linked files (Live Photo videos, RAW files, sidecars) that would go to the trash with these items. */
-  trashSummary(ids: number[]): Promise<{ live: number; raw: number; other: number }>
+  trashSummary(ids: number[]): Promise<{ live: number; raw: number; original: number; other: number }>
   /** Index of a media item in a query's order, or −1. */
   mediaPosition(q: MediaQuery, id: number): Promise<number>
   /** Directories of a library folder that hold items, with direct counts. */
@@ -87,6 +87,16 @@ export interface PicxInvokeApi {
   locateMedia(id: number): Promise<{ folderId: number; dir: string } | null>
   /** Open a directory of a library folder in Finder / Explorer. */
   openFolder(folderId: number, dirPath: string): Promise<void>
+  /** Connected phones. */
+  phoneStatus(): Promise<PhoneStatus[]>
+  /** Where to keep a phone's photos: the given folder, or (null) one the user picks. Resolves to the folder, or null if cancelled. */
+  setPhoneArchive(phoneId: number, path: string | null): Promise<string | null>
+  /** Copy again the phone photos whose laptop files were deleted outside picx. */
+  copyAgain(phoneId: number): Promise<void>
+  /** Photos deleted in picx that are still on the phone. */
+  phoneRemovals(phoneId: number): Promise<PhoneRemoval[]>
+  /** Permanently delete these photos from the connected phone (after checking each one is the photo picx copied). */
+  removeFromPhone(phoneId: number, itemIds: number[]): Promise<PhoneRemovalResult>
   getPathForFile(file: File): string
 }
 
@@ -96,6 +106,7 @@ export interface PicxEventsApi {
   onAnalysisStatus(cb: (s: AnalysisStatus) => void): () => void
   onGroupsChanged(cb: () => void): () => void
   onUpdateStatus(cb: (s: UpdateState) => void): () => void
+  onPhoneStatus(cb: (s: PhoneStatus[]) => void): () => void
 }
 
 export type PicxApi = PicxInvokeApi & PicxEventsApi
@@ -111,7 +122,8 @@ export const INVOKE_METHODS = [
   'getSettings', 'updateSettings', 'openCrashFolder', 'appInfo',
   'cacheUsage', 'cleanCache', 'countMissing', 'removeMissing',
   'getUpdateStatus', 'checkForUpdates', 'downloadUpdate', 'installUpdate', 'openReleasePage',
-  'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder'
+  'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder',
+  'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
@@ -122,6 +134,7 @@ export const EVT_STATUS = 'picx:event:status'
 export const EVT_ANALYSIS_STATUS = 'picx:event:analysisStatus'
 export const EVT_GROUPS_CHANGED = 'picx:event:groupsChanged'
 export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
+export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
 
 /** Errors crossing IPC lose their class; we encode a code in the message. */
 export const USER_ERRORS = {

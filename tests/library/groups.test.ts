@@ -122,6 +122,12 @@ describe('groups and decisions', () => {
   })
 })
 
+test('a group whose best photo is missing from disk still shows its other photos', () => {
+  const { db, ids } = setup()
+  db.prepare("UPDATE media SET status = 'missing' WHERE id = ?").run(ids[3])
+  expect(listMedia(db, { ...q, stacks: true }, 0, 10).map((i) => i.id)).toEqual([ids[5], ids[4], ids[0]])
+})
+
 describe('manual group editing', () => {
   test('group together links every photo to one analysed anchor and removes opposing cannot_links', () => {
     const { db, ids } = setup()

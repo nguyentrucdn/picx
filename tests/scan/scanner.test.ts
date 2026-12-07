@@ -1,8 +1,9 @@
-import { chmod, rename, rm, writeFile } from 'fs/promises'
+import { chmod, rename, rm, utimes, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { describe, expect, test } from 'vitest'
 import { addFolder, listFolders } from '../../src/main/library/folders'
-import { getByPath, getDetail, listMedia, setRating, setThumbState } from '../../src/main/library/media'
+import { addToAlbum, createAlbum } from '../../src/main/library/albums'
+import { getByPath, getDetail, listMedia, setFlag, setRating, setThumbState } from '../../src/main/library/media'
 import { scanFolder } from '../../src/main/scan/scanner'
 import { makeFile, makeJpeg, tmpDir } from '../fixtures/make'
 import { memDb } from '../helpers/db'
@@ -149,5 +150,33 @@ describe('scanFolder', () => {
     } finally {
       await chmod(join(root, 'sub'), 0o755)
     }
+  })
+
+  test('a photo that becomes the original of a new iPhone edit hands its rating, pick and albums to the edit', async () => {
+    const root = await tmpDir()
+    await makeJpeg(join(root, 'IMG_4139.JPG'), { color: '#3366cc' })
+    const db = memDb()
+    const { folder } = addFolder(db, root)
+    await scanFolder(db, folder)
+    const orig = getByPath(db, join(root, 'IMG_4139.JPG'))!
+    setRating(db, [orig.id], 5)
+    setFlag(db, [orig.id], 'pick')
+    const album = createAlbum(db, 'Trip').id
+    addToAlbum(db, album, [orig.id])
+
+    await makeJpeg(join(root, 'IMG_E4139.JPG'), { color: '#cc6633' })
+    await makeFile(join(root, 'IMG_4139.AAE'), Buffer.from('<plist/>'))
+    const t = new Date(2023, 10, 5, 8, 19, 19)
+    for (const n of ['IMG_4139.JPG', 'IMG_E4139.JPG', 'IMG_4139.AAE']) await utimes(join(root, n), t, t)
+    const r = await scanFolder(db, folder)
+    const edit = getByPath(db, join(root, 'IMG_E4139.JPG'))!
+    expect(db.prepare('SELECT rating, flag FROM media WHERE id = ?').get(edit.id)).toEqual({ rating: 5, flag: 'pick' })
+    expect(db.prepare('SELECT media_id FROM album_items WHERE album_id = ?').all(album)).toEqual([{ media_id: edit.id }])
+    expect(getByPath(db, join(root, 'IMG_4139.JPG'))).toBeFalsy()
+    expect(r.missing).not.toContain(orig.id)
+    expect(getDetail(db, edit.id)!.companions).toEqual([
+      { path: join(root, 'IMG_4139.AAE'), role: 'aae' },
+      { path: join(root, 'IMG_4139.JPG'), role: 'original' }
+    ])
   })
 })

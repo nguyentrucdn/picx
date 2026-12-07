@@ -9,6 +9,7 @@ import { Editor } from './editor/Editor'
 import { SimilarView } from './components/SimilarView'
 import { TrashLogView } from './components/TrashLogView'
 import { StatusBar } from './components/StatusBar'
+import { PhoneView } from './components/PhoneView'
 import { useFolders } from './lib/hooks'
 import { useApp } from './store'
 
@@ -20,7 +21,8 @@ function App(): React.JSX.Element {
   const setView = useApp((s) => s.setView)
 
   let content: React.JSX.Element
-  if (folders === null) content = <div className="main" />
+  if (view === 'phone') content = <PhoneView onLibraryChanged={reload} />
+  else if (folders === null) content = <div className="main" />
   else if (folders.length === 0) content = <div className="main"><Onboarding onAdded={reload} /></div>
   else if (view === 'folders')
     content = <FoldersView />

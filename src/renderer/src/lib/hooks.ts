@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { LibraryStatus } from '@shared/api'
-import type { Folder } from '@shared/types'
+import type { Folder, PhoneStatus } from '@shared/types'
 
 /** Re-run `load` whenever the library changes; returns its latest result. */
 export function useLibraryData<T>(load: () => Promise<T>, deps: unknown[], initial: T): [T, () => void] {
@@ -29,4 +29,19 @@ export function useStatus(): LibraryStatus {
     return window.picx.onStatus(setS)
   }, [])
   return s
+}
+
+/** Connected phones, live. */
+export function usePhones(): PhoneStatus[] {
+  const [phones, setPhones] = useState<PhoneStatus[]>([])
+  useEffect(() => {
+    let live = true
+    void window.picx.phoneStatus().then((p) => live && setPhones(p))
+    const off = window.picx.onPhoneStatus((p) => setPhones(p))
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
+  return phones
 }

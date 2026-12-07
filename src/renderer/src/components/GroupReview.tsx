@@ -8,7 +8,11 @@ const DECISION_LABEL: Record<Decision, string> = { keep: 'Keep', reject: 'Reject
 
 export function GroupReview(props: {
   group: GroupDetail
+  /** Photo in focus when the group opens (the one the user came from); otherwise the best. */
+  startId?: number
   onNext(): void
+  /** The group was settled with "Accept pick". */
+  onAccepted(): void
   onChanged(): void
   /** "Keep best, delete others" for this group. */
   onKeepBest(): void
@@ -18,9 +22,9 @@ export function GroupReview(props: {
   const [large, setLarge] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    setFocus(0)
+    setFocus(Math.max(0, props.group.members.findIndex((m) => m.item.id === props.startId)))
     setLarge(false)
-  }, [group.id])
+  }, [group.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const members = group.members
   const current = members[Math.min(focus, members.length - 1)]
@@ -39,7 +43,7 @@ export function GroupReview(props: {
     const rest = members.filter((m) => !m.isBest && !m.decision).map((m) => m.item.id)
     if (rest.length) await window.picx.setDecision(rest, 'reject')
     props.onChanged()
-    props.onNext()
+    props.onAccepted()
   }, [members, props])
 
   const edit = async (fn: () => Promise<void>): Promise<void> => {

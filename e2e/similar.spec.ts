@@ -70,6 +70,36 @@ test('analysis groups near-duplicates and stacks them in the grid', async () => 
   await expect.poll(async () => (await win.getByTestId('stack-badge').allInnerTexts()).sort()).toEqual(['▣ 2', '▣ 3'])
 })
 
+test('the Library can show one photo per group or every photo, and remembers the choice', async () => {
+  const tiles = win.getByTestId('tile')
+  const toggle = win.getByRole('checkbox', { name: 'Group similar photos' })
+  const library = win.locator('.sidebar').getByText('Library')
+  await expect(toggle).toBeChecked()
+  await expect(win.locator('[data-testid="tile"][title="a_sharp.jpg"]')).toHaveCount(1) // the best pick stands for its group
+  await expect(win.locator('[data-testid="tile"][title="a_blur.jpg"]')).toHaveCount(0)
+
+  await toggle.uncheck()
+  await expect(tiles).toHaveCount(6)
+  await expect(win.locator('.tile.stacked')).toHaveCount(0)
+  await win.locator('.sidebar').getByText('Settings').click()
+  await library.click()
+  await expect(toggle).not.toBeChecked()
+  await win.reload()
+  await expect(toggle).not.toBeChecked()
+  await expect(tiles).toHaveCount(6)
+
+  // opening a folder doesn't change the Library's choice, and folders always show every photo
+  await toggle.check()
+  await expect(tiles).toHaveCount(3)
+  await win.locator('.sidebar').getByText('Folders').click()
+  await win.locator('.dir-name').first().click()
+  await expect(tiles).toHaveCount(6)
+  await expect(toggle).toHaveCount(0)
+  await library.click()
+  await expect(tiles).toHaveCount(3)
+  await expect(win.locator('.tile.stacked')).toHaveCount(2)
+})
+
 test('the sharp original is the best pick, and review decisions work', async () => {
   const three = win.getByTestId('stack-badge').filter({ hasText: '▣ 3' })
   await three.click()
@@ -104,4 +134,67 @@ test('group together and strictness changes regroup', async () => {
   await analyzeAndWait()
   expect(await win.evaluate(() => window.picx.getStrictness())).toBe('strict')
   expect(await win.evaluate(() => window.picx.countGroups({}))).toBeGreaterThanOrEqual(1)
+})
+
+const tile = (name: string) => win.locator(`[data-testid="tile"][title="${name}"]`)
+const focused = () => win.locator('[data-testid="member"].focus .name')
+const back = (to: string) => win.getByRole('button', { name: `Back to ${to}` })
+const groupOnly = (on: boolean) => win.getByRole('checkbox', { name: 'Group similar photos' }).setChecked(on)
+
+test('from the Library, a selected photo leads to its group and back again', async () => {
+  await win.locator('.sidebar').getByText('Library').click()
+  await groupOnly(false)
+  await expect(win.getByTestId('tile')).toHaveCount(6)
+  const reviewGroup = win.getByRole('button', { name: 'Review group' })
+  await tile('b_small.jpg').click()
+  await reviewGroup.click()
+  await expect(focused()).toHaveText('b_small.jpg') // the photo you came from is the one in focus
+  await back('Library').click()
+  await expect(win.getByTestId('tile')).toHaveCount(6)
+
+  // the badge on a photo does the same
+  await tile('a_blur.jpg').getByTestId('stack-badge').click()
+  await expect(focused()).toHaveText('a_blur.jpg')
+  // leaving through the sidebar forgets the way back
+  await win.locator('.sidebar').getByText('Library').click()
+  await win.locator('.sidebar').getByText('Similar').click()
+  await expect(win.getByTestId('review')).toBeVisible()
+  await expect(win.getByRole('button', { name: /^Back to/ })).toHaveCount(0)
+})
+
+test('from a folder, the photo viewer leads to the group and back to that folder', async () => {
+  await win.locator('.sidebar').getByText('Folders').click()
+  await win.locator('.dir-name').first().click()
+  await tile('a_crop.jpg').dblclick()
+  await win.getByTestId('viewer').getByRole('button', { name: 'Review group' }).click()
+  await expect(win.getByTestId('viewer')).toHaveCount(0)
+  await expect(focused()).toHaveText('a_crop.jpg')
+  await back('Folders').click()
+  await expect(win.locator('.sidebar .nav.active')).toContainText('Folders')
+  await expect(win.getByTestId('tile')).toHaveCount(6)
+})
+
+test('changing a group keeps you on it; once it is gone you are back where you came from', async () => {
+  await win.locator('.sidebar').getByText('Library').click()
+  await groupOnly(false)
+  await tile('c.jpg').click()
+  await win.getByRole('button', { name: 'Review group' }).click()
+  await expect(win.getByTestId('member')).toHaveCount(3)
+  await expect(focused()).toHaveText('c.jpg')
+  await win.getByRole('button', { name: 'Remove from group' }).click()
+  await expect(win.getByTestId('member')).toHaveCount(2, { timeout: 30_000 })
+  await expect(win.locator('[data-testid="member"] .name').filter({ hasText: /^b/ })).toHaveCount(2)
+
+  await win.getByRole('button', { name: 'Ungroup' }).click()
+  await expect(win.getByTestId('grid')).toBeVisible({ timeout: 30_000 })
+  await expect(win.getByTestId('tile')).toHaveCount(6)
+  await tile('c.jpg').click()
+  await expect(win.getByRole('button', { name: 'Move to trash' })).toBeVisible()
+  await expect(win.getByRole('button', { name: 'Review group' })).toHaveCount(0) // no longer in a group
+})
+
+test('accepting the pick of a group opened from the Library returns to the Library', async () => {
+  await tile('a_blur.jpg').getByTestId('stack-badge').click()
+  await win.getByRole('button', { name: 'Accept pick' }).click()
+  await expect(win.getByTestId('grid')).toBeVisible()
 })

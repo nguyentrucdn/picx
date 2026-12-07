@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import type { MediaItem } from '@shared/types'
+import { useGroupsVersion } from '../lib/analysis'
 import { useLibraryData } from '../lib/hooks'
 import { errorText, useApp } from '../store'
 import { TrashDialog } from './TrashDialog'
@@ -15,6 +17,19 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const [albums] = useLibraryData(() => window.picx.listAlbums(), [], [])
   const ref = useRef<HTMLDivElement>(null)
   const [trashing, setTrashing] = useState<number[] | null>(null)
+  // The single selected photo, when it is in a group of similar photos.
+  const single = selection.size === 1 ? [...selection][0] : null
+  const groupsVersion = useGroupsVersion()
+  const [grouped, setGrouped] = useState<MediaItem | null>(null)
+  useEffect(() => {
+    setGrouped(null)
+    if (single == null) return
+    let alive = true
+    void window.picx.getMedia(single).then((m) => alive && setGrouped(m && m.groupSize > 1 ? m : null))
+    return () => {
+      alive = false
+    }
+  }, [single, groupsVersion])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -95,6 +110,11 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       {ids.length > 1 && (
         <button onClick={() => window.picx.groupTogether(ids).then(clear)} title="Put the selected photos in one similar group">
           Group together
+        </button>
+      )}
+      {grouped && (
+        <button onClick={() => useApp.getState().reviewGroupOf(grouped)} title="Review this photo’s group of similar photos">
+          Review group
         </button>
       )}
       {ids.length === 1 && (

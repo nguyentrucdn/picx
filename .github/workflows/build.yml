@@ -38,6 +38,7 @@ jobs:
       - name: package
         run: |
           npm run engine:build
+          npm run phone:build
           npm run engine:check
           npx electron-builder --publish never
           node scripts/check-packaged-app.mjs

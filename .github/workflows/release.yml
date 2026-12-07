@@ -39,6 +39,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run engine:build
+      - run: npm run phone:build
       - run: npm run engine:check
       - name: package (signed when certificates are configured)
         shell: bash

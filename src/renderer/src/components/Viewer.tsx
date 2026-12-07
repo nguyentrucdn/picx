@@ -320,6 +320,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
       else if (k === 'u') flag('none')
       else if (k === 'i') setInfo((v) => !v)
       else if (k === 'e' && current && canEdit(current)) edit(current)
+      else if (k === 'r' && current && current.groupSize > 1) useApp.getState().reviewGroupOf(current)
       else if (k === 'g' && current) void useApp.getState().showFolderOf(current.id)
       else if (k === 's') updateStrip({ collapsed: !strip.collapsed })
       else if (k === 'f') toggleFullscreen()
@@ -408,6 +409,17 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
         <button className={`ghost ${item.flag === 'reject' ? 'reject-on' : ''}`} onClick={() => flag(item.flag === 'reject' ? 'none' : 'reject')} title="Reject (X)">
           ✕ Reject
         </button>
+        {item.groupSize > 1 && (
+          <button
+            className="ghost"
+            aria-label="Review group"
+            title="Review this photo’s group of similar photos (R)"
+            disabled={!current}
+            onClick={() => current && useApp.getState().reviewGroupOf(current)}
+          >
+            ▣ Group
+          </button>
+        )}
         <button className="ghost" aria-label="Show folder" title="Show this photo’s folder (G)" disabled={!current} onClick={() => current && void useApp.getState().showFolderOf(current.id)}>
           📁 Folder
         </button>

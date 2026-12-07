@@ -1,10 +1,10 @@
 import { app, crashReporter, shell, BrowserWindow } from 'electron'
-import { readFileSync } from 'fs'
-import { join } from 'path'
+import { existsSync, readFileSync } from 'fs'
+import { join, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
-import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_STATUS, EVT_UPDATE_STATUS } from '@shared/api'
+import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_STATUS, EVT_UPDATE_STATUS } from '@shared/api'
 import { AnalysisService } from './analysis'
 import { getSettings } from './settings'
 import { EngineSupervisor, resolveEngineCommand } from './engine/supervisor'
@@ -16,6 +16,10 @@ import { handlePicxProtocol, registerSchemePrivileges } from './protocol'
 import { findUp } from './util/projectRoot'
 import { canSelfUpdate, UpdateService } from './updates'
 import { createVideoProber } from './video/probe'
+import { resolveHelperCommand } from './phone/helper'
+import { PhoneService } from './phone/service'
+import { listFolders } from './library/folders'
+import { spawn } from 'child_process'
 
 if (process.env.PICX_USER_DATA) app.setPath('userData', process.env.PICX_USER_DATA)
 process.env.PICX_RESOURCES ??= app.isPackaged
@@ -39,6 +43,7 @@ let service: LibraryService | null = null
 let engine: EngineSupervisor | null = null
 let analysis: AnalysisService | null = null
 let updates: UpdateService | null = null
+let phones: PhoneService | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -124,11 +129,36 @@ app.whenReady().then(async () => {
     version: app.getVersion()
   })
   updates.on('status', (s) => broadcast(EVT_UPDATE_STATUS, s))
-  registerIpc(service, analysis, {}, { updates, canSelfUpdate: () => selfUpdate })
+  const library = service
+  const helper = resolveHelperCommand({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    resources: process.resourcesPath,
+    appRoot: findUp(app.getAppPath(), 'package.json'),
+    env: process.env,
+    exists: existsSync
+  })
+  const folderOf = (path: string) => listFolders(db).find((f) => path === f.path || path.startsWith(f.path + sep))
+  phones = new PhoneService({
+    db,
+    spawnHelper: () => (helper ? spawn(helper.command, helper.args, { env: { ...process.env, ...helper.env }, stdio: 'pipe' }) : null),
+    ensureLibraryFolder: async (path) => {
+      if (!folderOf(path)) await library.addFolderPath(path)
+    },
+    afterCopy: async (path) => {
+      const f = folderOf(path)
+      if (f) await library.scan(f.id)
+    },
+    suggestArchive: (name) => join(app.getPath('pictures'), name.replace(/[\\/:]/g, '-'))
+  })
+  phones.on('status', (s) => broadcast(EVT_PHONE_STATUS, s))
+  service.on('changed', () => phones?.libraryChanged())
+  registerIpc(service, analysis, {}, { updates, canSelfUpdate: () => selfUpdate, phones })
   createWindow()
   await service.start()
   analysis.start()
   updates.start()
+  phones.start()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length === 0) createWindow()
   })
@@ -142,5 +172,6 @@ app.on('before-quit', () => {
   void service?.close()
   analysis?.dispose()
   updates?.stop()
+  void phones?.stop()
   void engine?.dispose()
 })

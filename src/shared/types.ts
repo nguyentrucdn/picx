@@ -2,7 +2,7 @@ export type MediaKind = 'photo' | 'video'
 export type Flag = 'none' | 'pick' | 'reject'
 export type MediaStatus = 'ok' | 'offline' | 'missing'
 export type ThumbState = 'pending' | 'ready' | 'failed' | 'unsupported'
-export type CompanionRole = 'live_video' | 'raw' | 'aae'
+export type CompanionRole = 'live_video' | 'raw' | 'aae' | 'original'
 
 export interface Folder {
   id: number
@@ -150,3 +150,40 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number }
   | { state: 'ready'; version: string }
   | { state: 'error'; message: string }
+
+export type PhoneState = 'locked' | 'untrusted' | 'needs-archive' | 'archive-unavailable' | 'copying' | 'ready'
+
+/** A connected phone, as the sidebar and the phone screen show it. */
+export interface PhoneStatus {
+  id: number
+  name: string
+  state: PhoneState
+  archivePath: string | null
+  /** Where picx suggests keeping the phone's photos (`~/Pictures/<name>`). */
+  suggestedArchive: string
+  /** Items copied (or linked) in the current run, and how many the run has. */
+  done: number
+  total: number
+  /** Photos deleted in picx that are still on the phone. */
+  pendingRemovals: number
+  /** Photos whose laptop file was deleted outside picx. */
+  stranded: number
+  error: string | null
+}
+
+/** A photo deleted in picx that is still on the phone, as the removal list shows it. */
+export interface PhoneRemoval {
+  itemId: number
+  /** The phone file picx showed (the edited version of an edited photo). */
+  name: string
+  capturedAt: number
+  /** How many phone files belong to it (edited, original, Live videos, edit files) — all are removed together. */
+  files: number
+}
+
+export interface PhoneRemovalResult {
+  removed: number
+  /** changed — the phone now has different content under that name; gone — already deleted on the phone;
+   *  failed — the phone was unplugged/locked or refused (e.g. iCloud Photos). Skipped photos stay offered. */
+  skipped: { itemId: number; reason: 'changed' | 'gone' | 'failed' }[]
+}

@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest'
 import { addFolder } from '../../src/main/library/folders'
 import { getById } from '../../src/main/library/media'
 import { listTrashLog, trashMedia, trashSummary } from '../../src/main/trash'
+import { pendingRemovals, recordCopied, syncWithLibrary, upsertPhone } from '../../src/main/phone/records'
 import { insert, memDb } from '../helpers/db'
 
 function setup() {
@@ -42,6 +43,20 @@ describe('trashMedia', () => {
     expect(listTrashLog(db).map((e) => e.path)).toEqual(['/lib/b.jpg'])
   })
 
+  test('trashing a photo copied from a phone marks it for removal from the phone; a failed trash does not', async () => {
+    const { db, live, plain } = setup()
+    const phone = upsertPhone(db, 'SERIAL-1', 'iPhone')
+    const rec = (k: string, path: string) =>
+      recordCopied(db, phone.id, k, { files: [], sha256: {}, mediaPath: path, state: 'copied', ...(db.prepare('SELECT content_hash AS contentHash, size FROM media WHERE path = ?').get(path) as { contentHash: string; size: number }) })
+    rec('a', '/lib/IMG_1.heic')
+    rec('b', '/lib/b.jpg')
+    syncWithLibrary(db)
+    await trashMedia(db, [live, plain], async (p) => {
+      if (p === '/lib/IMG_1.mov') throw new Error('no trash on this volume')
+    })
+    expect(pendingRemovals(db, phone.id).map((i) => i.key)).toEqual(['b'])
+  })
+
   test('unknown ids are ignored', async () => {
     const { db } = setup()
     expect(await trashMedia(db, [999], async () => {})).toEqual({ trashed: [], failed: [] })
@@ -50,8 +65,15 @@ describe('trashMedia', () => {
   test('trashSummary counts linked files by role, across many ids', () => {
     const { db, live, plain } = setup()
     const many = [...Array.from({ length: 1200 }, (_, i) => 10_000 + i), live, plain]
-    expect(trashSummary(db, many)).toEqual({ live: 1, raw: 1, other: 0 })
-    expect(trashSummary(db, [])).toEqual({ live: 0, raw: 0, other: 0 })
+    expect(trashSummary(db, many)).toEqual({ live: 1, raw: 1, original: 0, other: 0 })
+    expect(trashSummary(db, [])).toEqual({ live: 0, raw: 0, original: 0, other: 0 })
+  })
+
+  test('trashSummary counts iPhone originals of edited photos on their own', () => {
+    const { db, live } = setup()
+    db.prepare("INSERT INTO companions (media_id, path, role) VALUES (?, '/lib/IMG_O1.AAE', 'aae')").run(live)
+    db.prepare("INSERT INTO companions (media_id, path, role) VALUES (?, '/lib/IMG_0001.HEIC', 'original')").run(live)
+    expect(trashSummary(db, [live])).toEqual({ live: 1, raw: 1, original: 1, other: 1 })
   })
 
   test('main-process source never deletes files directly', () => {
@@ -72,6 +94,8 @@ describe('trashMedia', () => {
       if (f.endsWith(join('main', 'export.ts'))) return false
       // cacheUpkeep.ts removes only files under <userData>/cache (guarded by a prefix check).
       if (f.endsWith(join('main', 'cacheUpkeep.ts'))) return false
+      // phone/archive.ts removes only its own hidden `.<name>.picx-part` files (guarded in removeOwnPart).
+      if (f.endsWith(join('phone', 'archive.ts'))) return false
       return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)
     })
     expect(offenders).toEqual([])

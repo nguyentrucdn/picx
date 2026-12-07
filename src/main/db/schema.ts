@@ -137,5 +137,47 @@ export const migrations: Migration[] = [
   );
   CREATE TABLE edit_version_seq (id INTEGER PRIMARY KEY CHECK (id = 1), last INTEGER NOT NULL);
   INSERT INTO edit_version_seq (id, last) VALUES (1, 0);
+  `,
+  // iPhone edited pairs: the original photo becomes a linked file ('original') of the edited render.
+  `
+  CREATE TABLE companions_new (
+    id INTEGER PRIMARY KEY,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    path TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('live_video','raw','aae','original')),
+    size INTEGER,
+    mtime_ms INTEGER
+  );
+  INSERT INTO companions_new (id, media_id, path, role, size, mtime_ms) SELECT id, media_id, path, role, size, mtime_ms FROM companions;
+  DROP TABLE companions;
+  ALTER TABLE companions_new RENAME TO companions;
+  CREATE INDEX companions_media ON companions(media_id);
+  `,
+  // Phones: which phone item became which library file, and what the user removed in picx.
+  `
+  CREATE TABLE phones (
+    id INTEGER PRIMARY KEY,
+    device_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    archive_path TEXT,
+    last_seen INTEGER NOT NULL
+  );
+  CREATE TABLE phone_items (
+    id INTEGER PRIMARY KEY,
+    phone_id INTEGER NOT NULL REFERENCES phones(id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    files TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    media_path TEXT NOT NULL,
+    -- identity of the laptop file (the library's content_hash and size): a link holds only while these match
+    content_hash TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+    state TEXT NOT NULL CHECK (state IN ('copied','linked','removed_in_picx','gone_from_laptop')),
+    updated_at INTEGER NOT NULL,
+    UNIQUE (phone_id, item_key)
+  );
+  CREATE INDEX phone_items_media ON phone_items(media_id);
+  CREATE INDEX phone_items_path ON phone_items(media_path);
   `
 ]

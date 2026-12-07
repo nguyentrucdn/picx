@@ -43,6 +43,10 @@ mac:
   # Signs with a Developer ID when one is available (CSC_LINK in CI, or the local keychain) and
   # notarizes when APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID are set; otherwise both
   # are skipped and the build is unsigned. See docs/RELEASING.md.
+  extraResources:
+    # iPhone access (ImageCaptureCore), universal binary built by `npm run phone:build`
+    - from: native/phone-mac/dist/picx-phone
+      to: phone/picx-phone
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

@@ -20,12 +20,13 @@ export const Thumb = memo(function Thumb(props: {
   onOpen(index: number): void
 }): React.JSX.Element {
   const { item, size, selected } = props
+  const stacks = useApp((s) => !!s.query.stacks)
   const style = { width: size, height: size }
   if (!item) return <div className="tile loading" style={style} />
   const ready = item.thumbState === 'ready'
   return (
     <div
-      className={`tile ${selected ? 'selected' : ''} ${item.status === 'offline' ? 'offline' : ''} ${item.groupSize > 1 ? 'stacked' : ''}`}
+      className={`tile ${selected ? 'selected' : ''} ${item.status === 'offline' ? 'offline' : ''} ${stacks && item.groupSize > 1 ? 'stacked' : ''}`}
       style={style}
       data-testid="tile"
       data-id={item.id}
@@ -59,10 +60,10 @@ export const Thumb = memo(function Thumb(props: {
         <button
           className="stack-badge"
           data-testid="stack-badge"
-          title="Review similar photos"
+          title="Review this group of similar photos"
           onClick={(e) => {
             e.stopPropagation()
-            useApp.getState().openGroup(item.groupId, true)
+            useApp.getState().reviewGroupOf(item)
           }}
           onDoubleClick={(e) => e.stopPropagation()}
         >

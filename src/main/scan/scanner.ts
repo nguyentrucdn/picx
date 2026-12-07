@@ -9,6 +9,7 @@ import {
 } from '../library/media'
 import { contentHash } from './hash'
 import { readPhotoMeta } from './metadata'
+import { mergeUserData } from '../library/merge'
 import { pairFiles, type Companion, type Primary } from './pairing'
 import { walk, type WalkEntry } from './walk'
 
@@ -110,9 +111,18 @@ export async function scanFolder(db: Db, folder: Folder, opts: ScanOptions = {})
 
   const byPath = new Map<string, StoredMedia>(existing.map((m) => [m.path, m]))
   const seen = new Set(primaries.map((p) => p.path))
+  // Photos that are now the linked original of an iPhone edit: their user data moves to the edit, then the row goes.
+  const becameOriginal = new Map<string, StoredMedia>()
+  for (const comps of companions.values())
+    for (const c of comps) {
+      const prev = c.role === 'original' ? byPath.get(c.path) : undefined
+      if (prev) becameOriginal.set(c.path, prev)
+    }
 
   // Mark vanished files missing first, so renames within this scan can relink to them.
-  const gone = existing.filter((m) => !seen.has(m.path) && m.status !== 'missing' && !underUnreadable(m.path))
+  const gone = existing.filter(
+    (m) => !seen.has(m.path) && !becameOriginal.has(m.path) && m.status !== 'missing' && !underUnreadable(m.path)
+  )
   setStatus(db, gone.map((m) => m.id), 'missing')
   result.missing = gone.map((m) => m.id)
 
@@ -159,6 +169,13 @@ export async function scanFolder(db: Db, folder: Folder, opts: ScanOptions = {})
           ;(op.isNew ? result.added : result.updated).push(id)
         }
         const comps: Companion[] = companions.get(p.path) ?? []
+        for (const c of comps) {
+          const prev = becameOriginal.get(c.path)
+          if (prev && prev.id !== id) {
+            mergeUserData(db, prev.id, id)
+            db.prepare('DELETE FROM media WHERE id = ?').run(prev.id)
+          }
+        }
         replaceCompanions(db, id, comps.map((c) => ({ path: c.path, role: c.role, size: c.size, mtimeMs: c.mtimeMs })))
       }
     })

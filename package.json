@@ -21,13 +21,14 @@
     "build:linux": "electron-vite build && electron-builder --linux",
     "test": "vitest run",
     "e2e": "playwright test",
-    "dist": "npm run engine:build && electron-vite build && electron-builder",
+    "dist": "npm run engine:build && npm run phone:build && electron-vite build && electron-builder",
     "engine:check": "node scripts/check-engine-bundle.mjs",
     "licenses": "license-checker-rseidelsohn --production --excludePrivatePackages --onlyAllow \"MIT;Apache-2.0;ISC;BSD-2-Clause;BSD-3-Clause;BlueOak-1.0.0;LGPL-3.0-or-later;0BSD;Python-2.0\"",
     "engine:setup": "uv sync --project engine && uv run --project engine python engine/scripts/fetch_models.py",
     "engine:test": "uv run --project engine pytest engine/tests -q",
     "engine:build": "uv run --project engine python engine/scripts/build_engine.py",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "phone:build": "node scripts/build-phone-helper.mjs"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

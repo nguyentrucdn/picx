@@ -1,7 +1,11 @@
 import { readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { expect, test } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync } from 'fs'
+import { tmpdir } from 'os'
 import { openDb } from '../../src/main/db/db'
+import { migrations } from '../../src/main/db/schema'
 
 const FIXTURE = join(__dirname, '../../engine/tests/fixtures/schema.sql')
 
@@ -27,4 +31,37 @@ test('schema v3 has the phase 2 tables', () => {
     expect(sql).toContain(`CREATE TABLE ${t} (`)
   }
   expect(sql).toMatch(/PRAGMA user_version = [3-9];/)
+})
+
+test('companions accept the iPhone original role', () => {
+  const db = openDb(':memory:')
+  db.exec("INSERT INTO folders (id, path, added_at) VALUES (1, '/a', 0)")
+  db.exec(
+    "INSERT INTO media (id, folder_id, path, name, kind, size, mtime_ms, content_hash, taken_at, indexed_at) VALUES (1, 1, '/a/IMG_E1.JPG', 'IMG_E1.JPG', 'photo', 1, 0, 'h', 0, 0)"
+  )
+  db.prepare("INSERT INTO companions (media_id, path, role) VALUES (1, '/a/IMG_1.JPG', 'original')").run()
+  expect(db.prepare('SELECT role FROM companions').all()).toEqual([{ role: 'original' }])
+})
+
+test('upgrading keeps existing linked files', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'picx-mig-')), 'lib.db')
+  const old = new DatabaseSync(file)
+  const before = migrations.length - 1
+  for (const m of migrations.slice(0, before)) {
+    if (typeof m === 'string') old.exec(m)
+    else m(old)
+  }
+  old.exec(`PRAGMA user_version = ${before}`)
+  old.exec("INSERT INTO folders (id, path, added_at) VALUES (1, '/a', 0)")
+  old.exec(
+    "INSERT INTO media (id, folder_id, path, name, kind, size, mtime_ms, content_hash, taken_at, indexed_at) VALUES (1, 1, '/a/x.HEIC', 'x.HEIC', 'photo', 1, 0, 'h', 0, 0)"
+  )
+  old.exec("INSERT INTO companions (media_id, path, role, size, mtime_ms) VALUES (1, '/a/x.MOV', 'live_video', 5, 7)")
+  old.close()
+  const db = openDb(file)
+  expect(db.prepare('SELECT media_id, path, role, size, mtime_ms FROM companions').all()).toEqual([
+    { media_id: 1, path: '/a/x.MOV', role: 'live_video', size: 5, mtime_ms: 7 }
+  ])
+  db.exec('DELETE FROM media WHERE id = 1')
+  expect(db.prepare('SELECT count(*) AS n FROM companions').get()).toEqual({ n: 0 }) // cascade kept
 })

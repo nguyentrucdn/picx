@@ -31,15 +31,6 @@ CREATE TABLE media (
 CREATE INDEX media_taken ON media(taken_at);
 CREATE INDEX media_hash ON media(content_hash, size);
 CREATE INDEX media_folder ON media(folder_id);
-CREATE TABLE companions (
-    id INTEGER PRIMARY KEY,
-    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
-    path TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL CHECK (role IN ('live_video','raw','aae')),
-    size INTEGER,
-    mtime_ms INTEGER
-  );
-CREATE INDEX companions_media ON companions(media_id);
 CREATE TABLE albums (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -108,4 +99,37 @@ CREATE TABLE edits (
     updated_at INTEGER NOT NULL
   );
 CREATE TABLE edit_version_seq (id INTEGER PRIMARY KEY CHECK (id = 1), last INTEGER NOT NULL);
-PRAGMA user_version = 4;
+CREATE TABLE "companions" (
+    id INTEGER PRIMARY KEY,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    path TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('live_video','raw','aae','original')),
+    size INTEGER,
+    mtime_ms INTEGER
+  );
+CREATE INDEX companions_media ON companions(media_id);
+CREATE TABLE phones (
+    id INTEGER PRIMARY KEY,
+    device_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    archive_path TEXT,
+    last_seen INTEGER NOT NULL
+  );
+CREATE TABLE phone_items (
+    id INTEGER PRIMARY KEY,
+    phone_id INTEGER NOT NULL REFERENCES phones(id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    files TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    media_path TEXT NOT NULL,
+    -- identity of the laptop file (the library's content_hash and size): a link holds only while these match
+    content_hash TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+    state TEXT NOT NULL CHECK (state IN ('copied','linked','removed_in_picx','gone_from_laptop')),
+    updated_at INTEGER NOT NULL,
+    UNIQUE (phone_id, item_key)
+  );
+CREATE INDEX phone_items_media ON phone_items(media_id);
+CREATE INDEX phone_items_path ON phone_items(media_path);
+PRAGMA user_version = 6;

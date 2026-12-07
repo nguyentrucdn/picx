@@ -23,6 +23,7 @@ import { cacheUsage, cleanCache, countMissing, removeMissing } from './cacheUpke
 import { getSettings, updateSettings } from './settings'
 import { RELEASES, type UpdateService } from './updates'
 import { listTrashLog, trashMedia, trashSummary } from './trash'
+import type { PhoneService } from './phone/service'
 
 type Handlers = { [K in InvokeMethod]?: (...args: Parameters<PicxInvokeApi[K]>) => ReturnType<PicxInvokeApi[K]> | Awaited<ReturnType<PicxInvokeApi[K]>> }
 
@@ -36,6 +37,7 @@ export interface IpcHooks {
   onSettingsChanged?(now: AppSettings, before: AppSettings): void
   canSelfUpdate?(): boolean
   updates?: UpdateService
+  phones?: PhoneService
 }
 
 let testTrashSeq = 0
@@ -67,6 +69,29 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     addFolderPath: (path) => svc.addFolderPath(path).catch(userError),
     removeFolder: (id) => svc.removeFolder(id),
     listFolders: () => listFolders(db),
+    phoneStatus: () => hooks.phones?.status() ?? [],
+    setPhoneArchive: async (phoneId, path) => {
+      const phones = hooks.phones
+      if (!phones) throw new Error(USER_ERRORS.notFound)
+      let dir = path
+      if (dir == null) {
+        const suggested = phones.status().find((p) => p.id === phoneId)?.suggestedArchive
+        const win = BrowserWindow.getFocusedWindow()
+        const opts: Electron.OpenDialogOptions = {
+          properties: ['openDirectory', 'createDirectory'],
+          defaultPath: suggested ? dirname(suggested) : undefined,
+          buttonLabel: 'Keep photos here'
+        }
+        const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+        if (r.canceled || !r.filePaths[0]) return null
+        dir = r.filePaths[0]
+      }
+      await phones.setArchive(phoneId, dir)
+      return dir
+    },
+    copyAgain: (phoneId) => hooks.phones?.copyAgain(phoneId) ?? Promise.resolve(),
+    phoneRemovals: (phoneId) => hooks.phones?.removals(phoneId) ?? [],
+    removeFromPhone: (phoneId, itemIds) => hooks.phones?.removeFromPhone(phoneId, itemIds) ?? Promise.resolve({ removed: 0, skipped: [] }),
     queryMedia: (q, offset, limit) => listMedia(db, q, offset, Math.min(limit, 2000)),
     countMedia: (q) => countMedia(db, q),
     mediaPosition: (q, id) => mediaPosition(db, q, id),

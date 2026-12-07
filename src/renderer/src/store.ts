@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import type { MediaItem, MediaQuery } from '@shared/types'
+import { loadGroupSimilar, saveGroupSimilar } from './lib/groupPref'
 
-export type View = 'library' | 'folders' | 'albums' | 'similar' | 'trash' | 'settings'
+export type View = 'library' | 'folders' | 'albums' | 'similar' | 'trash' | 'settings' | 'phone'
 
 export interface AppState {
   view: View
@@ -20,12 +21,23 @@ export interface AppState {
   openEditor(item: MediaItem): void
   closeEditor(saved?: { id: number; version: number }): void
   setView(view: View): void
+  /** Phone shown on the phone screen. */
+  phoneId: number | null
+  showPhone(id: number): void
   /** Open a group in the Similar view; `showAll` when coming from outside the review queue. */
   openGroup(id: number | null, showAll?: boolean): void
   setSimilarAll(all: boolean): void
+  /** Where a group was opened from (Library, folder, album), to go back to; null when reached through the sidebar. */
+  reviewFrom: { view: View; query: MediaQuery; title: string; itemId: number } | null
+  /** Review the group a photo belongs to, remembering where the user was. */
+  reviewGroupOf(item: { id: number; groupId: number | null }): void
+  /** Back from a group to where it was opened. */
+  backFromReview(): void
   /** Show the library grid with a scoped query (folder, album …) and a title. */
   showGrid(query: Partial<MediaQuery>, title: string, view?: View): void
   setQuery(patch: Partial<MediaQuery>): void
+  /** Show one photo per group of similar photos (the best pick), or every photo. */
+  setGroupSimilar(on: boolean): void
   select(ids: number[], mode: 'replace' | 'toggle' | 'add'): void
   clearSelection(): void
   openViewer(index: number): void
@@ -36,7 +48,8 @@ export interface AppState {
   showFolderOf(id: number): Promise<void>
 }
 
-export const BASE_QUERY: MediaQuery = { sort: 'taken_desc', stacks: true }
+/** The Library and album grids: one photo per group of similar photos, or every photo, as the user last chose. */
+const baseQuery = (): MediaQuery => ({ sort: 'taken_desc', stacks: loadGroupSimilar() })
 
 /** A directory of a library folder in the grid: every item, no stacking, so the counts match the folder tree. */
 export const folderQuery = (folderId: number, dirPath: string, recursive = false): MediaQuery => ({
@@ -49,7 +62,7 @@ export const folderQuery = (folderId: number, dirPath: string, recursive = false
 
 export const useApp = create<AppState>((set) => ({
   view: 'library',
-  query: BASE_QUERY,
+  query: baseQuery(),
   title: 'Library',
   selection: new Set(),
   viewerIndex: null,
@@ -59,13 +72,39 @@ export const useApp = create<AppState>((set) => ({
   openEditor: (item) => set({ editing: item }),
   lastEdit: null,
   closeEditor: (saved) => set(saved ? { editing: null, lastEdit: saved } : { editing: null }),
-  setView: (view) => set({ view, query: BASE_QUERY, title: 'Library', selection: new Set(), viewerIndex: null }),
+  setView: (view) => set({ view, query: baseQuery(), title: 'Library', selection: new Set(), viewerIndex: null, reviewFrom: null }),
   openGroup: (id, showAll) =>
     set((st) => ({ view: 'similar', openGroupId: id, viewerIndex: null, similarAll: showAll ?? st.similarAll })),
   setSimilarAll: (all) => set({ similarAll: all, openGroupId: null }),
-  showGrid: (query, title, view = 'library') => set({ view, query: { ...BASE_QUERY, ...query }, title, selection: new Set() }),
+  reviewFrom: null,
+  reviewGroupOf: (item) =>
+    set((s) =>
+      item.groupId == null
+        ? s
+        : {
+            view: 'similar',
+            openGroupId: item.groupId,
+            similarAll: true,
+            viewerIndex: null,
+            selection: new Set(),
+            reviewFrom: { view: s.view, query: s.query, title: s.title, itemId: item.id }
+          }
+    ),
+  backFromReview: () =>
+    set((s) =>
+      s.reviewFrom
+        ? { view: s.reviewFrom.view, query: s.reviewFrom.query, title: s.reviewFrom.title, focusId: s.reviewFrom.itemId, reviewFrom: null }
+        : s
+    ),
+  phoneId: null,
+  showPhone: (id) => set({ view: 'phone', phoneId: id, viewerIndex: null, reviewFrom: null }),
+  showGrid: (query, title, view = 'library') => set({ view, query: { ...baseQuery(), ...query }, title, selection: new Set() }),
   // Changing the query clears the selection so actions never hit items the user can no longer see.
   setQuery: (patch) => set((s) => ({ query: { ...s.query, ...patch }, selection: new Set() })),
+  setGroupSimilar: (on) => {
+    saveGroupSimilar(on)
+    set((s) => ({ query: { ...s.query, stacks: on }, selection: new Set() }))
+  },
   select: (ids, mode) =>
     set((s) => {
       if (mode === 'replace') return { selection: new Set(ids) }

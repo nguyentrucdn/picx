@@ -33,10 +33,15 @@ for (const a of apps) {
     timeout: 60_000
   })
   const engine = spawnSync(join(a.res, 'engine', a.engine), ['--help'], { encoding: 'utf8', timeout: 120_000 })
-  const ok = r.status === 0 && engine.status === 0
+  // macOS: the iPhone helper is bundled and runs (universal binary, so on both architectures)
+  const mac = a.engine === 'picx-engine' && a.res.endsWith(join('Contents', 'Resources'))
+  const phone = mac ? spawnSync(join(a.res, 'phone', 'picx-phone'), ['--self-test'], { encoding: 'utf8', timeout: 30_000 }) : null
+  const phoneOk = !phone || (phone.status === 0 && phone.stdout.includes('"event":"catalog"'))
+  const ok = r.status === 0 && engine.status === 0 && phoneOk
   failed ||= !ok
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${a.exe}`)
   if (r.status !== 0) console.log('     sharp:', (r.stderr || r.error?.message || '').trim().split('\n').filter((l) => /Error|error/.test(l)).slice(0, 2).join(' / '))
+  if (!phoneOk) console.log(`     phone helper: ${(phone?.stderr || phone?.error?.message || 'missing').trim().split('\n').slice(-1)[0]}`)
   if (engine.status !== 0) console.log(`     engine: ${(engine.stderr || engine.error?.message || '').trim().split('\n').slice(-1)[0]}`)
 }
 process.exit(failed ? 1 : 0)

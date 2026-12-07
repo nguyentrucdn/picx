@@ -12,7 +12,7 @@ export function TrashDialog(props: {
   onDone(result: TrashResult | null): void
 }): React.JSX.Element {
   const { ids } = props
-  const [summary, setSummary] = useState<{ live: number; raw: number; other: number } | null>(null)
+  const [summary, setSummary] = useState<{ live: number; raw: number; original: number; other: number } | null>(null)
   const [result, setResult] = useState<TrashResult | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -39,6 +39,7 @@ export function TrashDialog(props: {
     ? [
         summary.live && `${summary.live} Live Photo video${summary.live > 1 ? 's' : ''}`,
         summary.raw && `${summary.raw} RAW file${summary.raw > 1 ? 's' : ''}`,
+        summary.original && `${summary.original} unedited original${summary.original > 1 ? 's' : ''}`,
         summary.other && `${summary.other} edit sidecar${summary.other > 1 ? 's' : ''}`
       ].filter(Boolean)
     : []

@@ -233,8 +233,10 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
     params.push(q.dateTo)
   }
   if (q.stacks) {
-    // Hide a group member when another member is its group's best.
-    conds.push('NOT EXISTS (SELECT 1 FROM group_best gb WHERE gb.group_id = gmx.group_id AND gb.media_id != m.id)')
+    // Hide a group member when another member is its group's best (and that one is still there to stand for it).
+    conds.push(
+      "NOT EXISTS (SELECT 1 FROM group_best gb JOIN media best ON best.id = gb.media_id WHERE gb.group_id = gmx.group_id AND gb.media_id != m.id AND best.status != 'missing')"
+    )
   }
   if (q.camera) {
     conds.push('m.camera_model = ?')

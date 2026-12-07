@@ -15,6 +15,8 @@ export function LibraryView(props: {
   onBack?: () => void
 }): React.JSX.Element {
   const query = useApp((s) => s.query)
+  const view = useApp((s) => s.view)
+  const setGroupSimilar = useApp((s) => s.setGroupSimilar)
   const title = useApp((s) => s.title)
   const selection = useApp((s) => s.selection)
   const viewerIndex = useApp((s) => s.viewerIndex)
@@ -87,6 +89,12 @@ export function LibraryView(props: {
           {selection.size > 0 && ` · ${selection.size} selected`}
         </span>
         {props.toolbarStart}
+        {view !== 'folders' && (
+          <label className="check" title="Show only the best photo of each group of similar photos">
+            <input type="checkbox" checked={!!query.stacks} onChange={(e) => setGroupSimilar(e.target.checked)} />
+            Group similar photos
+          </label>
+        )}
         <div className="spacer" />
         <SelectionActions>{props.toolbarExtra}</SelectionActions>
         <SearchBar />

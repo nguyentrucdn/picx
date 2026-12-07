@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useGroupsVersion } from '../lib/analysis'
+import { usePhones } from '../lib/hooks'
+import { phoneLine } from './PhoneView'
 import { useApp, type View } from '../store'
 
 const ITEMS: { view: View; label: string; icon: string }[] = [
@@ -13,6 +15,9 @@ const ITEMS: { view: View; label: string; icon: string }[] = [
 
 export function Sidebar(): React.JSX.Element {
   const view = useApp((s) => s.view)
+  const phoneId = useApp((s) => s.phoneId)
+  const showPhone = useApp((s) => s.showPhone)
+  const phones = usePhones()
   const setView = useApp((s) => s.setView)
   const groupsVersion = useGroupsVersion()
   const [toReview, setToReview] = useState(0)
@@ -30,6 +35,23 @@ export function Sidebar(): React.JSX.Element {
               {toReview.toLocaleString()}
             </span>
           )}
+        </button>
+      ))}
+      {phones.length > 0 && <div className="nav-section">Devices</div>}
+      {phones.map((p) => (
+        <button
+          key={p.id}
+          className={`nav phone-nav ${view === 'phone' && phoneId === p.id ? 'active' : ''}`}
+          onClick={() => showPhone(p.id)}
+          data-testid="phone-nav"
+          title={phoneLine(p)}
+        >
+          <span>📱</span>
+          <span className="phone-nav-text">
+            {p.name}
+            <small>{phoneLine(p)}</small>
+          </span>
+          {p.pendingRemovals > 0 && <span className="count">{p.pendingRemovals.toLocaleString()}</span>}
         </button>
       ))}
     </nav>
