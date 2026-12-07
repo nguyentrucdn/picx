@@ -9,6 +9,9 @@ import { TrashDialog } from './TrashDialog'
 export function SelectionActions(props: { children?: React.ReactNode }): React.JSX.Element | null {
   const selection = useApp((s) => s.selection)
   const albumId = useApp((s) => s.query.albumId)
+  const collectionId = useApp((s) => s.query.collectionId)
+  const removedFrom = useApp((s) => s.query.removedFrom)
+  const grouping = useApp((s) => !!s.query.stacks)
   const clear = useApp((s) => s.clearSelection)
   const openEditor = useApp((s) => s.openEditor)
   const [menu, setMenu] = useState(false)
@@ -105,6 +108,27 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
           }}
         >
           Remove from album
+        </button>
+      )}
+      {collectionId != null && (
+        <button
+          title="Take out of this collection; the photos stay in your library"
+          onClick={async () => {
+            await window.picx.excludeFromCollection(collectionId, ids, grouping)
+            clear()
+          }}
+        >
+          Not in this collection
+        </button>
+      )}
+      {removedFrom != null && (
+        <button
+          onClick={async () => {
+            await window.picx.putBackInCollection(removedFrom, ids)
+            clear()
+          }}
+        >
+          Put back
         </button>
       )}
       {ids.length > 1 && (

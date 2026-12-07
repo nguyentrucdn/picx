@@ -83,4 +83,12 @@ describe('mergeUserData', () => {
       { media_a: Math.min(to, other), media_b: Math.max(to, other), kind: 'cannot_link' }
     ])
   })
+
+  test('being taken out of a collection moves too', () => {
+    const { db, from, to } = two()
+    db.exec("INSERT INTO collections (id, kind, key, name, created_at) VALUES (1, 'topic', 'a', 'A', 0), (2, 'topic', 'b', 'B', 0)")
+    db.prepare('INSERT INTO collection_excluded VALUES (1, ?), (2, ?), (2, ?)').run(from, from, to)
+    mergeUserData(db, from, to)
+    expect(db.prepare('SELECT collection_id AS c FROM collection_excluded WHERE media_id = ? ORDER BY c').all(to)).toEqual([{ c: 1 }, { c: 2 }])
+  })
 })

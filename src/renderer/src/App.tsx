@@ -1,4 +1,5 @@
 import { AlbumsView } from './components/AlbumsView'
+import { CollectionGrid, CollectionsView } from './components/CollectionsView'
 import { FoldersView } from './components/FoldersView'
 import { LibraryView } from './components/LibraryView'
 import { Onboarding } from './components/Onboarding'
@@ -28,6 +29,8 @@ function App(): React.JSX.Element {
     content = <FoldersView />
   else if (view === 'albums')
     content = query.albumId != null ? <LibraryView onBack={() => setView('albums')} /> : <AlbumsView />
+  else if (view === 'collections')
+    content = query.collectionId != null || query.removedFrom != null ? <CollectionGrid /> : <CollectionsView />
   else if (view === 'library') content = <LibraryView />
   else if (view === 'similar') content = <SimilarView />
   else if (view === 'settings') content = <SettingsView />

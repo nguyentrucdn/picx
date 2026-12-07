@@ -130,8 +130,10 @@ def test_cancel_stops_the_job(tmp_path, engine_factory):
     e.call("analyze", ids=None, mode="auto", foreground=True)
     e.call("cancel")
     e.call("resume")
-    time.sleep(1.0)
-    assert e.call("status")["result"]["state"] == "idle"
+    end = time.time() + 30  # a job cancelled while it loads the models stops after loading them
+    while (state := e.call("status")["result"]["state"]) != "idle" and time.time() < end:
+        time.sleep(0.1)
+    assert state == "idle"
     assert sqlite3.connect(db).execute("SELECT count(*) FROM analysis").fetchone()[0] == 0
 
 
@@ -240,3 +242,118 @@ def test_a_request_is_answered_before_the_engine_stops_on_missing_models(tmp_pat
         assert [m.get("id") or m.get("event") for m in out] == [1, "error"]
     finally:
         done.set()
+
+
+def put_embedding(db, media_id, vec):
+    con = sqlite3.connect(db, timeout=10)
+    con.execute(
+        "INSERT OR REPLACE INTO analysis (media_id, content_hash, model_version, status, embedding, phash, sharpness, exposure, aesthetic, faces, analyzed_at)"
+        " VALUES (?, ?, 1, 'ok', ?, ?, 1, 1, 1, 0, ?)",
+        (media_id, f"hash{media_id}", np.asarray(vec, "<f4").tobytes(), media_id, time.time() * 1000),
+    )
+    con.commit()
+    con.close()
+
+
+def dog_photo():
+    from picx_engine.matching import bank, topics
+
+    v = bank().mean(0) + next(t.vec for t in topics() if t.key == "dogs")
+    return v / np.linalg.norm(v)
+
+
+def test_search_finds_photos_by_content(tmp_path, engine_factory):
+    db, cache = setup_library(tmp_path)
+    put_embedding(db, 2, dog_photo())
+    e = engine_factory(db, cache)
+    r = e.call("search", text="dog")["result"]
+    assert [h[0] for h in r["hits"]] == [2]
+    assert r["unanalyzed"] == 3
+    put_embedding(db, 3, dog_photo())  # analyzed since the last search
+    assert sorted(h[0] for h in e.call("search", text="dog")["result"]["hits"]) == [2, 3]
+    con = sqlite3.connect(db, timeout=10)
+    con.execute("UPDATE media SET status = 'missing' WHERE id = 2")
+    con.commit()
+    assert [h[0] for h in e.call("search", text="dog")["result"]["hits"]] == [3]
+
+
+def test_search_answers_while_a_job_is_paused_or_running(tmp_path, engine_factory):
+    db, cache = setup_library(tmp_path)
+    e = engine_factory(db, cache)
+    e.call("pause")
+    e.call("analyze", ids=None, mode="auto", foreground=True)
+    assert "hits" in e.call("search", text="dog")["result"]
+    e.call("resume")
+    assert "hits" in e.call("search", text="🎂 " * 300)["result"]
+    e.wait(lambda m: m.get("event") == "groups")
+
+
+def test_embed_returns_the_vector(tmp_path, engine_factory):
+    import base64
+
+    e = engine_factory(*setup_library(tmp_path))
+    v = np.frombuffer(base64.b64decode(e.call("embed", text="beach")["result"]["embedding"]), "<f4")
+    assert v.shape == (512,) and abs(np.linalg.norm(v) - 1) < 1e-3
+
+
+def test_a_missing_text_model_only_stops_content_search(tmp_path, models_dir):
+    import shutil
+
+    from picx_engine import MODEL_FILES
+
+    some = tmp_path / "models"
+    some.mkdir()
+    for f in MODEL_FILES.values():
+        shutil.copy(Path(models_dir) / f, some / f)
+    db, cache = setup_library(tmp_path)
+    e = Engine(db, cache, str(some))
+    try:
+        assert e.call("search", text="dog")["error"].startswith("TextUnavailable")
+        assert e.call("refresh_collections")["result"] == {}
+        e.call("analyze", ids=None, mode="auto", foreground=True)
+        assert e.wait(lambda m: m.get("event") == "groups")["count"] == 1
+    finally:
+        e.close()
+
+
+def test_an_analysis_fills_the_topics(tmp_path, engine_factory):
+    db, cache = setup_library(tmp_path)
+    for i in range(1, 5):
+        put_embedding(db, i, dog_photo())
+    e = engine_factory(db, cache)
+    e.call("analyze", ids=None, mode="regroup", foreground=True)
+    e.wait(lambda m: m.get("event") == "groups")
+    n = sqlite3.connect(db).execute(
+        "SELECT count(*) FROM collection_items ci JOIN collections c ON c.id = ci.collection_id WHERE c.key = 'dogs'"
+    ).fetchone()[0]
+    assert n == 4
+
+
+def test_requests_keep_the_engine_from_idling_out(tmp_path, engine_factory):
+    e = engine_factory(*setup_library(tmp_path), "--idle-timeout", "6")
+    for _ in range(5):
+        e.call("status")
+        time.sleep(2)
+    assert e.p.poll() is None
+    assert e.p.wait(timeout=20) == 0
+
+
+def test_accents_and_emoji_arrive_whatever_the_systems_encoding(tmp_path, models_dir):
+    """Windows gives Python a one-byte encoding for piped input; picx always sends UTF-8."""
+    import os
+
+    db, cache = setup_library(tmp_path)
+
+    def ask(encoding):
+        p = subprocess.Popen(
+            [sys.executable, "-m", "picx_engine", "--db", db, "--cache-dir", cache, "--models", models_dir],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={**os.environ, "PYTHONIOENCODING": encoding},
+        )
+        msgs = [{"id": i, "method": "embed", "params": {"text": t}} for i, t in enumerate(["Ánh 🎂 café", "beach"], 1)]
+        out, _ = p.communicate("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in msgs).encode("utf-8"), timeout=60)
+        return [json.loads(line)["result"]["embedding"] for line in out.decode().splitlines()]
+
+    utf8 = ask("utf-8")
+    assert len(utf8) == 2
+    assert ask("cp1252") == utf8

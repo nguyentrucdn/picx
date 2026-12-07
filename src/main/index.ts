@@ -6,6 +6,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_STATUS, EVT_UPDATE_STATUS } from '@shared/api'
 import { AnalysisService } from './analysis'
+import { ContentSearch } from './contentSearch'
 import { getSettings } from './settings'
 import { EngineSupervisor, resolveEngineCommand } from './engine/supervisor'
 import { openDb } from './db/db'
@@ -153,7 +154,7 @@ app.whenReady().then(async () => {
   })
   phones.on('status', (s) => broadcast(EVT_PHONE_STATUS, s))
   service.on('changed', () => phones?.libraryChanged())
-  registerIpc(service, analysis, {}, { updates, canSelfUpdate: () => selfUpdate, phones })
+  registerIpc(service, analysis, {}, { updates, canSelfUpdate: () => selfUpdate, phones, search: new ContentSearch(db, engine) })
   createWindow()
   await service.start()
   analysis.start()

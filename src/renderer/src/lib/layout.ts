@@ -16,7 +16,7 @@ export function buildRows(buckets: TimelineBucket[], columns: number, headers = 
   const rows: Row[] = []
   let index = 0
   for (const b of buckets) {
-    if (headers) rows.push({ type: 'header', key: b.key, label: monthLabel(b.key, locale) })
+    if (headers) rows.push({ type: 'header', key: b.key, label: b.label ?? monthLabel(b.key, locale) })
     for (let i = 0; i < b.count; i += cols) {
       rows.push({ type: 'cells', startIndex: index + i, count: Math.min(cols, b.count - i) })
     }

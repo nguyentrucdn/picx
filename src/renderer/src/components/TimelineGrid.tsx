@@ -17,6 +17,8 @@ export function TimelineGrid(props: {
   buckets: TimelineBucket[]
   headers: boolean
   scrollToIndex?: number | null
+  /** Extra controls beside a section's heading. */
+  headerExtra?: (key: string) => React.ReactNode
 }): React.JSX.Element {
   const { pages, buckets, headers } = props
   const parentRef = useRef<HTMLDivElement>(null)
@@ -101,7 +103,10 @@ export function TimelineGrid(props: {
               style={{ position: 'absolute', top: 0, left: 0, right: 0, height: v.size, transform: `translateY(${v.start}px)` }}
             >
               {row.type === 'header' ? (
-                <span>{row.label}</span>
+                <>
+                  <span>{row.label}</span>
+                  {props.headerExtra?.(row.key)}
+                </>
               ) : (
                 Array.from({ length: row.count }, (_, k) => {
                   const index = row.startIndex + k

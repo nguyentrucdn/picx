@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TimelineBucket } from '@shared/types'
+import { useContentSearch } from '../lib/contentSearch'
 import { useLibraryData } from '../lib/hooks'
 import { MediaPages } from '../lib/mediaPages'
 import { useApp } from '../store'
+import { SaveSearch } from './SaveSearch'
 import { SearchBar } from './SearchBar'
 import { SelectionActions } from './SelectionActions'
 import { TimelineGrid } from './TimelineGrid'
@@ -21,7 +23,8 @@ export function LibraryView(props: {
   const selection = useApp((s) => s.selection)
   const viewerIndex = useApp((s) => s.viewerIndex)
   const qKey = JSON.stringify(query)
-  const headers = query.albumId == null
+  const content = useContentSearch()
+  const headers = query.albumId == null || query.search != null
   const pages = useMemo(() => new MediaPages(query), [qKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [lastViewed, setLastViewed] = useState<number | null>(null)
 
@@ -89,7 +92,7 @@ export function LibraryView(props: {
           {selection.size > 0 && ` · ${selection.size} selected`}
         </span>
         {props.toolbarStart}
-        {view !== 'folders' && (
+        {view !== 'folders' && query.removedFrom == null && (
           <label className="check" title="Show only the best photo of each group of similar photos">
             <input type="checkbox" checked={!!query.stacks} onChange={(e) => setGroupSimilar(e.target.checked)} />
             Group similar photos
@@ -99,8 +102,14 @@ export function LibraryView(props: {
         <SelectionActions>{props.toolbarExtra}</SelectionActions>
         <SearchBar />
       </div>
+      {content.unavailable && <div className="search-note">Content search isn’t available.</div>}
+      {content.unanalyzed > 0 && (
+        <div className="search-note">
+          {content.unanalyzed.toLocaleString()} {content.unanalyzed === 1 ? 'photo' : 'photos'} not analyzed yet.
+        </div>
+      )}
       {data && data.count === 0 ? (
-        <div className="empty">Nothing here yet.</div>
+        <div className="empty">{content.searching ? 'Searching…' : query.text?.trim() ? 'No matches.' : 'Nothing here yet.'}</div>
       ) : (
         data && (
           <TimelineGrid
@@ -108,6 +117,7 @@ export function LibraryView(props: {
             buckets={data.buckets}
             headers={headers}
             scrollToIndex={viewerIndex == null ? lastViewed : null}
+            headerExtra={(key) => key === 'content' && query.text && <SaveSearch key={query.text} text={query.text.trim()} />}
           />
         )
       )}

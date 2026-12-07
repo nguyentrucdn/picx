@@ -14,6 +14,14 @@ MODELS = {
         "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx",
         "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
     ),
+    "clip_text_q.onnx": (
+        "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model_quantized.onnx",
+        "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
+    ),
+    "clip_tokenizer.json": (
+        "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json",
+        "f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd",
+    ),
     "yunet.onnx": (
         "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
         "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",

@@ -179,5 +179,32 @@ export const migrations: Migration[] = [
   );
   CREATE INDEX phone_items_media ON phone_items(media_id);
   CREATE INDEX phone_items_path ON phone_items(media_path);
+  `,
+  // Collections: ready-made topics and saved searches. The engine writes collection_items (and adds topics);
+  // collection_excluded holds what the user took out, and only the app writes it.
+  `
+  CREATE TABLE collections (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('topic','search')),
+    key TEXT UNIQUE,
+    name TEXT NOT NULL,
+    query TEXT,
+    embedding BLOB,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE collection_items (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    score REAL NOT NULL,
+    PRIMARY KEY (collection_id, media_id)
+  );
+  CREATE INDEX collection_items_media ON collection_items(media_id);
+  CREATE TABLE collection_excluded (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    PRIMARY KEY (collection_id, media_id)
+  );
+  CREATE INDEX collection_excluded_media ON collection_excluded(media_id);
   `
 ]

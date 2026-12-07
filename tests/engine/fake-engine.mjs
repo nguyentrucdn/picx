@@ -1,6 +1,8 @@
 // Speaks the engine protocol for supervisor tests.
 // env FAKE_IDS="1,2,3" (ids to "analyse"), FAKE_CRASH_ON=<id> (exit 139 when about to process it unless skipped),
-// FAKE_ALWAYS_CRASH=1 (crash on every analyze).
+// FAKE_ALWAYS_CRASH=1 (crash on every analyze). FAKE_HITS=<json> (search result), FAKE_SEARCH_EXITS=<n> (exit on the
+// first n searches, counted in the file FAKE_STATE), FAKE_NO_TEXT=1 (no text model).
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
 
 const args = process.argv.slice(2)
@@ -31,6 +33,15 @@ rl.on('line', async (line) => {
     }
     out({ event: 'progress', phase: 'grouping', done: 0, total: 0, current: null })
     out({ event: 'groups', count: 1 })
+  } else if (req.method === 'search' || req.method === 'embed') {
+    const n = process.env.FAKE_STATE && existsSync(process.env.FAKE_STATE) ? Number(readFileSync(process.env.FAKE_STATE, 'utf8')) : 0
+    if (req.method === 'search' && n < Number(process.env.FAKE_SEARCH_EXITS ?? 0)) {
+      writeFileSync(process.env.FAKE_STATE, String(n + 1))
+      process.exit(1)
+    }
+    if (process.env.FAKE_NO_TEXT) out({ id: req.id, error: 'TextUnavailable: FileNotFoundError' })
+    else if (req.method === 'embed') out({ id: req.id, result: { embedding: Buffer.from([1, 2, 3, 4]).toString('base64') } })
+    else out({ id: req.id, result: { hits: JSON.parse(process.env.FAKE_HITS ?? '[]'), unanalyzed: 3 } })
   } else if (req.method === 'status') out({ id: req.id, result: { state: 'idle', done: 0, total: 0, skip: [...skip], lastAnalyze } })
   else if (req.method === 'shutdown') {
     out({ id: req.id, result: {} })

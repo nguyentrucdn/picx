@@ -1,5 +1,5 @@
 import type {
-  Album, AppSettings, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
+  Album, AppSettings, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
   MediaItem, MediaQuery, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { EditParams } from './edits'
@@ -17,6 +17,8 @@ export interface PicxInvokeApi {
   removeFolder(id: number): Promise<void>
   listFolders(): Promise<Folder[]>
   queryMedia(q: MediaQuery, offset: number, limit: number): Promise<MediaItem[]>
+  /** Photos that look like these words: `token` goes in MediaQuery.search (null: content search can't run). */
+  searchContent(text: string): Promise<{ token: number | null; unanalyzed: number }>
   countMedia(q: MediaQuery): Promise<number>
   timeline(q: MediaQuery): Promise<TimelineBucket[]>
   getMedia(id: number): Promise<MediaDetail | null>
@@ -29,6 +31,17 @@ export interface PicxInvokeApi {
   deleteAlbum(id: number): Promise<void>
   addToAlbum(albumId: number, ids: number[]): Promise<void>
   removeFromAlbum(albumId: number, ids: number[]): Promise<void>
+  listCollections(): Promise<Collection[]>
+  /** Keep a search's words as a collection over the whole library. */
+  saveSearch(text: string, name: string): Promise<Collection>
+  renameCollection(id: number, name: string): Promise<void>
+  setCollectionHidden(id: number, hidden: boolean): Promise<void>
+  deleteCollection(id: number): Promise<void>
+  /** wholeGroups: also every photo in their groups of similar photos. */
+  excludeFromCollection(id: number, mediaIds: number[], wholeGroups: boolean): Promise<void>
+  putBackInCollection(id: number, mediaIds: number[]): Promise<void>
+  /** Recompute which photos are in each collection. */
+  refreshCollections(): Promise<void>
   trash(ids: number[]): Promise<TrashResult>
   listTrashLog(): Promise<TrashLogEntry[]>
   openExternal(id: number): Promise<void>
@@ -123,7 +136,9 @@ export const INVOKE_METHODS = [
   'cacheUsage', 'cleanCache', 'countMissing', 'removeMissing',
   'getUpdateStatus', 'checkForUpdates', 'downloadUpdate', 'installUpdate', 'openReleasePage',
   'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder',
-  'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone'
+  'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone', 'searchContent',
+  'listCollections', 'saveSearch', 'renameCollection', 'setCollectionHidden', 'deleteCollection', 'excludeFromCollection',
+  'putBackInCollection', 'refreshCollections'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
@@ -140,6 +155,7 @@ export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
 export const USER_ERRORS = {
   alreadyIncluded: 'PICX_ALREADY_INCLUDED',
   albumExists: 'PICX_ALBUM_EXISTS',
+  collectionExists: 'PICX_COLLECTION_EXISTS',
   notFound: 'PICX_NOT_FOUND',
   notAFolder: 'PICX_NOT_A_FOLDER'
 } as const

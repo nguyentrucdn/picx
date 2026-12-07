@@ -98,6 +98,36 @@ class Store:
         preset = row[0] if row and row[0] in PRESETS else "normal"
         return items, signals, must, cannot, preset
 
+    def embeddings(self) -> tuple[np.ndarray, np.ndarray]:
+        """Ids and embeddings of the photos whose analysis is up to date."""
+        rows = self.con.execute(
+            "SELECT m.id, a.embedding FROM analysis a JOIN media m ON m.id = a.media_id"
+            " WHERE a.status = 'ok' AND a.embedding IS NOT NULL AND a.content_hash = m.content_hash AND a.model_version = ?"
+            " AND m.status != 'missing' AND m.kind = 'photo' ORDER BY m.id",
+            (ENGINE_MODEL_VERSION,),
+        ).fetchall()
+        ids = np.array([r[0] for r in rows], np.int64)
+        return ids, np.frombuffer(b"".join(r[1] for r in rows), "<f4").reshape(len(rows), 512)
+
+    def embeddings_stamp(self) -> tuple:
+        """Changes whenever embeddings() would."""
+        return self.con.execute(
+            "SELECT count(*), coalesce(sum(m.id), 0), coalesce(max(a.analyzed_at), 0), coalesce(sum(a.analyzed_at), 0)"
+            " FROM analysis a JOIN media m ON m.id = a.media_id"
+            " WHERE a.status = 'ok' AND a.embedding IS NOT NULL AND a.content_hash = m.content_hash AND a.model_version = ?"
+            " AND m.status != 'missing' AND m.kind = 'photo'",
+            (ENGINE_MODEL_VERSION,),
+        ).fetchone()
+
+    def unanalyzed(self) -> int:
+        """Photos that will be analyzed but are not yet (failed ones don't count)."""
+        return self.con.execute(
+            "SELECT count(*) FROM media m LEFT JOIN analysis a ON a.media_id = m.id"
+            " WHERE m.kind = 'photo' AND m.status = 'ok' AND m.thumb_state IN ('pending', 'ready')"
+            " AND (a.media_id IS NULL OR a.content_hash != m.content_hash OR a.model_version != ?)",
+            (ENGINE_MODEL_VERSION,),
+        ).fetchone()[0]
+
     def replace_groups(self, groups: list[list[Ranked]]) -> None:
         now = int(time.time() * 1000)
         self.con.execute("BEGIN IMMEDIATE")

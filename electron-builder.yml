@@ -19,7 +19,7 @@ extraResources:
     to: engine
   - from: engine/models
     to: engine-models
-    filter: ['*.onnx', 'NOTICE.md']
+    filter: ['*.onnx', 'clip_tokenizer.json', 'NOTICE.md']
   - from: resources/icon.png
     to: icon.png
 win:

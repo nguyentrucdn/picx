@@ -32,3 +32,11 @@ export function mediaRow(folderId: number, over: Partial<MediaRow> = {}): MediaR
 export function insert(db: Db, folderId: number, over: Partial<MediaRow> = {}): number {
   return upsertMedia(db, mediaRow(folderId, over))
 }
+
+/** Pretend the engine analyzed these photos as they are now. */
+export function analyzed(db: Db, ...ids: number[]): void {
+  for (const id of ids)
+    db.prepare(
+      "INSERT OR REPLACE INTO analysis (media_id, content_hash, model_version, status, analyzed_at) SELECT id, content_hash, 1, 'ok', 0 FROM media WHERE id = ?"
+    ).run(id)
+}

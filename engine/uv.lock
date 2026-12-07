@@ -328,6 +328,7 @@ dependencies = [
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
     { name = "onnxruntime", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
     { name = "pillow" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -335,7 +336,6 @@ dev = [
     { name = "opencv-python-headless" },
     { name = "pyinstaller" },
     { name = "pytest" },
-    { name = "tokenizers" },
 ]
 
 [package.metadata]
@@ -344,6 +344,7 @@ requires-dist = [
     { name = "onnxruntime", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=1.20" },
     { name = "onnxruntime", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = ">=1.20,<1.24" },
     { name = "pillow", specifier = ">=11" },
+    { name = "tokenizers", specifier = ">=0.20" },
 ]
 
 [package.metadata.requires-dev]
@@ -351,7 +352,6 @@ dev = [
     { name = "opencv-python-headless", specifier = ">=5" },
     { name = "pyinstaller", specifier = ">=6" },
     { name = "pytest", specifier = ">=8" },
-    { name = "tokenizers", specifier = ">=0.20" },
 ]
 
 [[package]]

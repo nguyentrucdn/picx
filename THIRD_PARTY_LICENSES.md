@@ -6,11 +6,12 @@
 - numpy — BSD-3-Clause
 - Pillow — MIT-CMU (HPND); bundled libjpeg-turbo, libpng, libwebp, libtiff, zlib (permissive licenses)
 - onnxruntime — MIT
+- tokenizers (Hugging Face) — Apache-2.0
 - PyInstaller bootloader — GPL-2.0 with a special exception permitting distribution of bundled applications
 
 ## Models
 
-- CLIP ViT-B/32 image encoder (OpenAI, quantized ONNX by Xenova) — MIT
+- CLIP ViT-B/32 image and text encoders and tokenizer (OpenAI, quantized ONNX by Xenova) — MIT
 - YuNet face detector (OpenCV Zoo) — MIT
 - MediaPipe Face Landmarker face-mesh and blendshape models (Google), converted to ONNX — Apache-2.0
 

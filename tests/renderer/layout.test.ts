@@ -2,6 +2,10 @@ import { describe, expect, test } from 'vitest'
 import { buildRows, monthLabel, rowIndexOfItem } from '../../src/renderer/src/lib/layout'
 
 describe('buildRows', () => {
+  test('a bucket’s own heading replaces the month', () => {
+    expect(buildRows([{ key: 'name', count: 1, label: 'Name matches (1)' }], 2)[0]).toEqual({ type: 'header', key: 'name', label: 'Name matches (1)' })
+  })
+
   test('month headers followed by rows of cells with global indexes', () => {
     const rows = buildRows(
       [

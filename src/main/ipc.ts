@@ -6,6 +6,10 @@ import type { AppSettings } from '@shared/types'
 import {
   addToAlbum, AlbumExistsError, createAlbum, deleteAlbum, listAlbums, removeFromAlbum, renameAlbum
 } from './library/albums'
+import {
+  addSavedSearch, CollectionExistsError, deleteCollection, excludeFromCollection, listCollections, putBackInCollection, renameCollection,
+  setCollectionHidden
+} from './library/collections'
 import { FolderOverlapError, libraryDirAllowed, listFolders } from './library/folders'
 import {
   countMedia, getById, getDetail, listCameras, listDirs, listMedia, locateMedia, mediaPosition, setFlag, setRating, timeline
@@ -23,12 +27,14 @@ import { cacheUsage, cleanCache, countMissing, removeMissing } from './cacheUpke
 import { getSettings, updateSettings } from './settings'
 import { RELEASES, type UpdateService } from './updates'
 import { listTrashLog, trashMedia, trashSummary } from './trash'
+import type { ContentSearch } from './contentSearch'
 import type { PhoneService } from './phone/service'
 
 type Handlers = { [K in InvokeMethod]?: (...args: Parameters<PicxInvokeApi[K]>) => ReturnType<PicxInvokeApi[K]> | Awaited<ReturnType<PicxInvokeApi[K]>> }
 
 function userError(err: unknown): never {
   if (err instanceof FolderOverlapError) throw new Error(USER_ERRORS.alreadyIncluded)
+  if (err instanceof CollectionExistsError) throw new Error(USER_ERRORS.collectionExists)
   if (err instanceof AlbumExistsError) throw new Error(USER_ERRORS.albumExists)
   throw err
 }
@@ -38,6 +44,7 @@ export interface IpcHooks {
   canSelfUpdate?(): boolean
   updates?: UpdateService
   phones?: PhoneService
+  search?: ContentSearch
 }
 
 let testTrashSeq = 0
@@ -93,6 +100,7 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     phoneRemovals: (phoneId) => hooks.phones?.removals(phoneId) ?? [],
     removeFromPhone: (phoneId, itemIds) => hooks.phones?.removeFromPhone(phoneId, itemIds) ?? Promise.resolve({ removed: 0, skipped: [] }),
     queryMedia: (q, offset, limit) => listMedia(db, q, offset, Math.min(limit, 2000)),
+    searchContent: (text) => hooks.search?.search(text) ?? Promise.resolve({ token: null, unanalyzed: 0 }),
     countMedia: (q) => countMedia(db, q),
     mediaPosition: (q, id) => mediaPosition(db, q, id),
     listDirs: (folderId) => listDirs(db, folderId),
@@ -108,6 +116,43 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
       svc.changed()
     },
     listCameras: () => listCameras(db),
+    listCollections: () => listCollections(db),
+    saveSearch: async (text, name) => {
+      if (!hooks.search) throw new Error(USER_ERRORS.notFound)
+      let id = 0
+      try {
+        id = addSavedSearch(db, text, name, await hooks.search.embed(text))
+      } catch (e) {
+        userError(e)
+      }
+      await hooks.search.refresh().catch(() => undefined) // it fills at the next analysis
+      svc.changed()
+      return listCollections(db).find((c) => c.id === id)!
+    },
+    renameCollection: (id, name) => {
+      renameCollection(db, id, name)
+      svc.changed()
+    },
+    setCollectionHidden: (id, hidden) => {
+      setCollectionHidden(db, id, hidden)
+      svc.changed()
+    },
+    deleteCollection: (id) => {
+      deleteCollection(db, id)
+      svc.changed()
+    },
+    excludeFromCollection: (id, ids, wholeGroups) => {
+      excludeFromCollection(db, id, ids, wholeGroups)
+      svc.changed()
+    },
+    putBackInCollection: (id, ids) => {
+      putBackInCollection(db, id, ids)
+      svc.changed()
+    },
+    refreshCollections: async () => {
+      await hooks.search?.refresh().catch(() => undefined) // no engine: show what there is
+      svc.changed()
+    },
     listAlbums: () => listAlbums(db),
     createAlbum: async (name) => {
       try {

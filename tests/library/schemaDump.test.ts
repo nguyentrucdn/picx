@@ -65,3 +65,28 @@ test('upgrading keeps existing linked files', () => {
   db.exec('DELETE FROM media WHERE id = 1')
   expect(db.prepare('SELECT count(*) AS n FROM companions').get()).toEqual({ n: 0 }) // cascade kept
 })
+
+test('upgrading a library adds empty collections; their rows go with the photo or the collection', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'picx-mig-')), 'lib.db')
+  const old = new DatabaseSync(file)
+  for (const m of migrations.slice(0, 6)) {
+    if (typeof m === 'string') old.exec(m)
+    else m(old)
+  }
+  old.exec('PRAGMA user_version = 6')
+  old.exec("INSERT INTO folders (id, path, added_at) VALUES (1, '/a', 0)")
+  old.exec(
+    "INSERT INTO media (id, folder_id, path, name, kind, size, mtime_ms, content_hash, taken_at, indexed_at) VALUES (1, 1, '/a/x.jpg', 'x.jpg', 'photo', 1, 0, 'h', 0, 0), (2, 1, '/a/y.jpg', 'y.jpg', 'photo', 1, 0, 'h2', 0, 0)"
+  )
+  old.close()
+  const db = openDb(file)
+  const n = (t: string): number => (db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n
+  expect([n('media'), n('collections'), n('collection_items'), n('collection_excluded')]).toEqual([2, 0, 0, 0])
+  db.exec("INSERT INTO collections (id, kind, key, name, created_at) VALUES (1, 'topic', 'beach', 'Beach', 0)")
+  db.exec('INSERT INTO collection_items (collection_id, media_id, score) VALUES (1, 1, 1), (1, 2, 1)')
+  db.exec('INSERT INTO collection_excluded (collection_id, media_id) VALUES (1, 1), (1, 2)')
+  db.exec('DELETE FROM media WHERE id = 1')
+  expect([n('collection_items'), n('collection_excluded')]).toEqual([1, 1])
+  db.exec('DELETE FROM collections WHERE id = 1')
+  expect([n('media'), n('collection_items'), n('collection_excluded')]).toEqual([1, 0, 0])
+})

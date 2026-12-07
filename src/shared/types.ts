@@ -52,6 +52,12 @@ export interface MediaQuery {
   /** Items in the same directory as this media id (not subfolders). */
   dirOf?: number
   albumId?: number
+  /** A collection (topic or saved search), without the photos the user took out of it. */
+  collectionId?: number
+  /** The photos the user took out of this collection. */
+  removedFrom?: number
+  /** With text: content-search results (a token from searchContent) to show after the name matches. */
+  search?: number
   minRating?: number
   flag?: Flag
   dateFrom?: number
@@ -67,6 +73,8 @@ export interface MediaQuery {
 export interface TimelineBucket {
   key: string
   count: number
+  /** Heading to show instead of the month. */
+  label?: string
 }
 
 export interface Album {
@@ -74,6 +82,18 @@ export interface Album {
   name: string
   count: number
   coverId: number | null
+}
+
+/** Photos picx gathered: a ready-made topic, or a saved search. */
+export interface Collection {
+  id: number
+  kind: 'topic' | 'search'
+  name: string
+  count: number
+  /** Photos the user took out of it. */
+  removed: number
+  coverId: number | null
+  hidden: boolean
 }
 
 export interface TrashResult {

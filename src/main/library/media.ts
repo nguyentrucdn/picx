@@ -3,6 +3,7 @@ import type {
 } from '@shared/types'
 import type { Db } from '../db/db'
 import { searchText } from '../db/schema'
+import { ensureHits } from './search'
 
 export interface MediaRow {
   id?: number
@@ -178,6 +179,46 @@ export function findRelinkCandidate(db: Db, hash: string, size: number): StoredM
   return r ? toStored(r) : null
 }
 
+/**
+ * "This item, or with `stacks` any photo of its group, satisfies `test`": one photo stands for its group, so a match
+ * must not disappear behind a best pick that doesn't match. `test` takes the media alias to check.
+ */
+function anyOfGroup(q: MediaQuery, test: (alias: string) => string): string {
+  if (!q.stacks) return `(${test('m')})`
+  return `(${test('m')} OR EXISTS (SELECT 1 FROM group_members gmy JOIN media mm ON mm.id = gmy.media_id
+    WHERE gmy.group_id = gmx.group_id AND mm.status != 'missing' AND ${test('mm')}))`
+}
+
+/** The photo is still the one the engine looked at: its file wasn't replaced, nor its id taken by a new photo. */
+export const lookedAt = (alias: string): string =>
+  `EXISTS (SELECT 1 FROM analysis an WHERE an.media_id = ${alias}.id AND an.content_hash = ${alias}.content_hash)`
+
+interface TextMatch {
+  /** Matches by name, folder or camera. */
+  name: { sql: string; params: SqlValue[] }
+  /** Content-search score, null when it isn't a match; undefined without content search. */
+  score?: string
+}
+
+function textMatch(db: Db, q: MediaQuery): TextMatch | null {
+  const text = q.text?.trim()
+  if (!text) return null
+  const needle = `%${text.normalize('NFC').toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c)}%`
+  const params: SqlValue[] = []
+  const sql = anyOfGroup(q, (a) => {
+    params.push(needle)
+    return `${a}.search_text LIKE ? ESCAPE '\\'`
+  })
+  const name = { sql, params }
+  if (q.search == null) return { name }
+  ensureHits(db)
+  const token = Math.trunc(Number(q.search))
+  const own = `(SELECT h.score FROM temp.search_hits h WHERE h.token = ${token} AND h.media_id = m.id AND ${lookedAt('m')})`
+  const group = `(SELECT max(h.score) FROM group_members gmy JOIN media mm ON mm.id = gmy.media_id AND mm.status != 'missing' AND ${lookedAt('mm')}
+    CROSS JOIN temp.search_hits h ON h.token = ${token} AND h.media_id = gmy.media_id WHERE gmy.group_id = gmx.group_id)`
+  return { name, score: q.stacks ? `CASE WHEN gmx.group_id IS NULL THEN ${own} ELSE ${group} END` : own }
+}
+
 function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: string } {
   const conds = ["m.status != 'missing'"]
   const params: SqlValue[] = []
@@ -215,6 +256,20 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
     join = 'JOIN album_items ai ON ai.media_id = m.id AND ai.album_id = ?'
     params.unshift(q.albumId)
   }
+  if (q.collectionId != null) {
+    const c = Math.trunc(Number(q.collectionId))
+    conds.push(
+      anyOfGroup(
+        q,
+        (a) => `EXISTS (SELECT 1 FROM collection_items ci WHERE ci.collection_id = ${c} AND ci.media_id = ${a}.id)
+          AND NOT EXISTS (SELECT 1 FROM collection_excluded cx WHERE cx.collection_id = ${c} AND cx.media_id = ${a}.id) AND ${lookedAt(a)}`
+      )
+    )
+  }
+  if (q.removedFrom != null) {
+    conds.push('EXISTS (SELECT 1 FROM collection_excluded cx WHERE cx.collection_id = ? AND cx.media_id = m.id)')
+    params.push(q.removedFrom)
+  }
   if (q.minRating) {
     conds.push('m.rating >= ?')
     params.push(q.minRating)
@@ -242,26 +297,31 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
     conds.push('m.camera_model = ?')
     params.push(q.camera)
   }
-  if (q.text && q.text.trim()) {
-    const needle = q.text.trim().normalize('NFC').toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c)
-    conds.push(`m.search_text LIKE ? ESCAPE '\\'`)
-    params.push(`%${needle}%`)
+  const t = textMatch(db, q)
+  if (t) {
+    conds.push(t.score ? `(${t.name.sql} OR (${t.score}) IS NOT NULL)` : t.name.sql)
+    params.push(...t.name.params)
   }
   return { sql: conds.join(' AND '), params, join }
 }
 
-function orderBy(q: MediaQuery): string {
-  if (q.albumId != null) return 'ai.position ASC, m.id ASC'
-  return q.sort === 'taken_asc' ? 'm.taken_at ASC, m.id ASC' : 'm.taken_at DESC, m.id DESC'
+function orderBy(db: Db, q: MediaQuery): { sql: string; params: SqlValue[] } {
+  const date = q.sort === 'taken_asc' ? 'm.taken_at ASC, m.id ASC' : 'm.taken_at DESC, m.id DESC'
+  const t = textMatch(db, q)
+  // Name matches by date, then content matches, best first.
+  if (t?.score)
+    return { sql: `CASE WHEN ${t.name.sql} THEN -1e9 ELSE -(${t.score}) END, ${date}`, params: t.name.params }
+  return { sql: q.albumId != null ? 'ai.position ASC, m.id ASC' : date, params: [] }
 }
 
 const FROM = 'FROM media m JOIN folders f ON f.id = m.folder_id LEFT JOIN group_members gmx ON gmx.media_id = m.id'
 
 export function listMedia(db: Db, q: MediaQuery, offset: number, limit: number): MediaItem[] {
   const w = where(db, q)
+  const o = orderBy(db, q)
   const rows = db
-    .prepare(`SELECT ${ITEM_COLS} ${FROM} ${w.join} WHERE ${w.sql} ORDER BY ${orderBy(q)} LIMIT ? OFFSET ?`)
-    .all(...w.params, limit, offset) as unknown as ItemRow[]
+    .prepare(`SELECT ${ITEM_COLS} ${FROM} ${w.join} WHERE ${w.sql} ORDER BY ${o.sql} LIMIT ? OFFSET ?`)
+    .all(...w.params, ...o.params, limit, offset) as unknown as ItemRow[]
   return rows.map(toItem)
 }
 
@@ -286,7 +346,10 @@ export function locateMedia(db: Db, id: number): { folderId: number; dir: string
 /** Index of an item in the query's order (as listMedia pages it), or −1 when the query doesn't include it. */
 export function mediaPosition(db: Db, q: MediaQuery, id: number): number {
   const w = where(db, q)
-  const ids = db.prepare(`SELECT m.id AS id ${FROM} ${w.join} WHERE ${w.sql} ORDER BY ${orderBy(q)}`).all(...w.params) as { id: number }[]
+  const o = orderBy(db, q)
+  const ids = db
+    .prepare(`SELECT m.id AS id ${FROM} ${w.join} WHERE ${w.sql} ORDER BY ${o.sql}`)
+    .all(...w.params, ...o.params) as { id: number }[]
   return ids.findIndex((r) => r.id === id)
 }
 
@@ -298,6 +361,17 @@ export function countMedia(db: Db, q: MediaQuery): number {
 
 export function timeline(db: Db, q: MediaQuery): TimelineBucket[] {
   const w = where(db, q)
+  const t = textMatch(db, q)
+  if (t?.score) {
+    const r = db
+      .prepare(`SELECT count(*) AS total, coalesce(sum(CASE WHEN ${t.name.sql} THEN 1 ELSE 0 END), 0) AS names ${FROM} ${w.join} WHERE ${w.sql}`)
+      .get(...t.name.params, ...w.params) as { total: number; names: number }
+    const content = r.total - r.names
+    return [
+      { key: 'name', label: `Name matches (${r.names.toLocaleString('en-US')})`, count: r.names },
+      { key: 'content', label: `Looks like “${q.text!.trim()}” (${content.toLocaleString('en-US')})`, count: content }
+    ].filter((b) => b.count > 0)
+  }
   const dir = q.sort === 'taken_asc' ? 'ASC' : 'DESC'
   return db
     .prepare(

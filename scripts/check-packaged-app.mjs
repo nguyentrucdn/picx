@@ -2,7 +2,8 @@
 // that architecture) and start its bundled CV engine. Catches wrong-architecture binaries before release.
 // Usage: node scripts/check-packaged-app.mjs [distDir]
 import { spawnSync } from 'child_process'
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync } from 'fs'
+import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 
 const dist = resolve(process.argv[2] ?? 'dist')
@@ -33,14 +34,29 @@ for (const a of apps) {
     timeout: 60_000
   })
   const engine = spawnSync(join(a.res, 'engine', a.engine), ['--help'], { encoding: 'utf8', timeout: 120_000 })
+  // content search works: text model, tokenizer and its native module are all bundled
+  const tmp = mkdtempSync(join(tmpdir(), 'picx-check-'))
+  const text = spawnSync(join(a.res, 'engine', a.engine), ['--db', join(tmp, 'x.db'), '--cache-dir', tmp, '--models', join(a.res, 'engine-models')], {
+    input: '{"id":1,"method":"embed","params":{"text":"bãi biển Á 🎂"}}\n',
+    encoding: 'utf8',
+    timeout: 120_000
+  })
+  let textErr = null
+  try {
+    const answer = JSON.parse(text.stdout.trim().split('\n')[0])
+    if (Buffer.from(answer.result?.embedding ?? '', 'base64').length !== 512 * 4) textErr = answer.error ?? 'no embedding'
+  } catch {
+    textErr = text.stderr?.trim().split('\n').slice(-1)[0] || text.error?.message || 'no answer'
+  }
   // macOS: the iPhone helper is bundled and runs (universal binary, so on both architectures)
   const mac = a.engine === 'picx-engine' && a.res.endsWith(join('Contents', 'Resources'))
   const phone = mac ? spawnSync(join(a.res, 'phone', 'picx-phone'), ['--self-test'], { encoding: 'utf8', timeout: 30_000 }) : null
   const phoneOk = !phone || (phone.status === 0 && phone.stdout.includes('"event":"catalog"'))
-  const ok = r.status === 0 && engine.status === 0 && phoneOk
+  const ok = r.status === 0 && engine.status === 0 && !textErr && phoneOk
   failed ||= !ok
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${a.exe}`)
   if (r.status !== 0) console.log('     sharp:', (r.stderr || r.error?.message || '').trim().split('\n').filter((l) => /Error|error/.test(l)).slice(0, 2).join(' / '))
+  if (textErr) console.log(`     content search: ${textErr}`)
   if (!phoneOk) console.log(`     phone helper: ${(phone?.stderr || phone?.error?.message || 'missing').trim().split('\n').slice(-1)[0]}`)
   if (engine.status !== 0) console.log(`     engine: ${(engine.stderr || engine.error?.message || '').trim().split('\n').slice(-1)[0]}`)
 }

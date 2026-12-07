@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { MediaItem, MediaQuery } from '@shared/types'
 import { loadGroupSimilar, saveGroupSimilar } from './lib/groupPref'
 
-export type View = 'library' | 'folders' | 'albums' | 'similar' | 'trash' | 'settings' | 'phone'
+export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'trash' | 'settings' | 'phone'
 
 export interface AppState {
   view: View
@@ -36,6 +36,8 @@ export interface AppState {
   /** Show the library grid with a scoped query (folder, album …) and a title. */
   showGrid(query: Partial<MediaQuery>, title: string, view?: View): void
   setQuery(patch: Partial<MediaQuery>): void
+  /** Add content-search results to the current search (the selection survives unless they replace others). */
+  setSearch(token: number | undefined): void
   /** Show one photo per group of similar photos (the best pick), or every photo. */
   setGroupSimilar(on: boolean): void
   select(ids: number[], mode: 'replace' | 'toggle' | 'add'): void
@@ -100,7 +102,10 @@ export const useApp = create<AppState>((set) => ({
   showPhone: (id) => set({ view: 'phone', phoneId: id, viewerIndex: null, reviewFrom: null }),
   showGrid: (query, title, view = 'library') => set({ view, query: { ...baseQuery(), ...query }, title, selection: new Set() }),
   // Changing the query clears the selection so actions never hit items the user can no longer see.
-  setQuery: (patch) => set((s) => ({ query: { ...s.query, ...patch }, selection: new Set() })),
+  // New words make the old words' content results meaningless.
+  setQuery: (patch) => set((s) => ({ query: { ...s.query, ...('text' in patch ? { search: undefined } : {}), ...patch }, selection: new Set() })),
+  // First results only add photos below; later ones can take photos off the screen, and the selection with them.
+  setSearch: (token) => set((s) => ({ query: { ...s.query, search: token }, selection: s.query.search == null ? s.selection : new Set() })),
   setGroupSimilar: (on) => {
     saveGroupSimilar(on)
     set((s) => ({ query: { ...s.query, stacks: on }, selection: new Set() }))
@@ -137,6 +142,7 @@ export const useApp = create<AppState>((set) => ({
 export function errorText(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
   if (msg.includes('PICX_ALREADY_INCLUDED')) return 'This folder is already in your library.'
+  if (msg.includes('PICX_COLLECTION_EXISTS')) return 'You already have a collection for those words.'
   if (msg.includes('PICX_ALBUM_EXISTS')) return 'An album with that name already exists.'
   if (msg.includes('PICX_NOT_A_FOLDER')) return 'That isn’t a folder. Drop or choose a folder that contains your photos.'
   const exp = msg.match(/PICX_EXPORT_FAILED: ([^\n]*)/)

@@ -21,6 +21,8 @@ def main() -> int:
         "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"), "--specpath", str(ROOT / "build"),
         "--collect-data", "picx_engine",
         "--exclude-module", "tkinter", "--exclude-module", "matplotlib",
+        # tokenizers depends on it for downloads picx never makes; keep network code out of the engine
+        "--exclude-module", "huggingface_hub",
         str(entry),
     ]
     try:

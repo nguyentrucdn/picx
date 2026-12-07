@@ -37,7 +37,7 @@ export function SearchBar(): React.JSX.Element {
     <div className="searchbar">
       <input
         type="search"
-        placeholder="Search name, folder, camera"
+        placeholder="Search photos by content, name, folder, camera"
         value={text}
         onChange={(e) => setText(e.target.value)}
         data-testid="search"

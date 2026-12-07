@@ -147,6 +147,22 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
   /** What ratings, flags, edits and trash act on: only an item actually loaded at the current position. */
   const current: MediaItem | undefined = pos < 0 || atPos || (item && item.id === intended.current) ? item : undefined
 
+  // Opened from a collection: the folder's photos that are in it can be taken out.
+  const collectionId = useApp((s) => s.query.collectionId)
+  const grouping = useApp((s) => !!s.query.stacks)
+  const currentId = current?.id
+  const [inCollection, setInCollection] = useState<number | null>(null)
+  useEffect(() => {
+    if (collectionId == null || currentId == null) return
+    let alive = true
+    // Grouped, a photo counts if it is in the collection itself or stands for its group there.
+    const at = (stacks: boolean): Promise<number> => window.picx.mediaPosition({ sort: 'taken_desc', collectionId, stacks }, currentId)
+    void Promise.all([at(false), grouping ? at(true) : -1]).then((p) => alive && setInCollection(p.some((n) => n >= 0) ? currentId : null))
+    return () => {
+      alive = false
+    }
+  }, [collectionId, grouping, currentId, loaded])
+
   const show = useCallback(
     (n: number, fromSlideshow = false) => {
       if (!fromSlideshow) setPlaying(false)
@@ -418,6 +434,19 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
             onClick={() => current && useApp.getState().reviewGroupOf(current)}
           >
             ▣ Group
+          </button>
+        )}
+        {collectionId != null && current && inCollection === current.id && (
+          <button
+            className="ghost"
+            aria-label="Not in this collection"
+            title="Take out of this collection; the photo stays in your library"
+            onClick={() => {
+              setInCollection(null)
+              void window.picx.excludeFromCollection(collectionId, [current.id], grouping)
+            }}
+          >
+            ⊘ Not in collection
           </button>
         )}
         <button className="ghost" aria-label="Show folder" title="Show this photo’s folder (G)" disabled={!current} onClick={() => current && void useApp.getState().showFolderOf(current.id)}>

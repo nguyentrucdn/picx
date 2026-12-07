@@ -8,6 +8,7 @@ const ITEMS: { view: View; label: string; icon: string }[] = [
   { view: 'library', label: 'Library', icon: '▦' },
   { view: 'folders', label: 'Folders', icon: '▤' },
   { view: 'albums', label: 'Albums', icon: '❒' },
+  { view: 'collections', label: 'Collections', icon: '✦' },
   { view: 'similar', label: 'Similar', icon: '◫' },
   { view: 'trash', label: 'Trash log', icon: '⌫' },
   { view: 'settings', label: 'Settings', icon: '⚙' }

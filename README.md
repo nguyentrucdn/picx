@@ -4,6 +4,9 @@ A cross-platform (Windows, macOS, Linux) photo & video manager. It indexes your 
 never modifies originals, and runs everything locally. Phase 1: library, timeline, viewer, video
 playback, ratings/flags, albums, search, and trash with Live Photo / RAW companions.
 
+Search finds photos by what is in them ("beach", in English), and Collections gathers photos by topic. Both run on
+your computer; see `docs/topic-quality.md` for how accurate the topics are.
+
 Design: `docs/superpowers/specs/2026-12-06-picx-photo-manager-design.md`
 
 ## Develop

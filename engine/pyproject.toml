@@ -7,6 +7,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=2",
     "pillow>=11",
+    "tokenizers>=0.20",
     # onnxruntime stopped shipping Intel Mac wheels after 1.23.2; Intel Macs stay on that line.
     "onnxruntime>=1.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "onnxruntime>=1.20,<1.24; sys_platform == 'darwin' and platform_machine == 'x86_64'",
@@ -17,7 +18,7 @@ picx-engine = "picx_engine.__main__:main"
 
 [dependency-groups]
 # opencv is test-only: its wheels bundle FFmpeg, which the shipped engine must not include.
-dev = ["pytest>=8", "pyinstaller>=6", "tokenizers>=0.20", "opencv-python-headless>=5"]
+dev = ["pytest>=8", "pyinstaller>=6", "opencv-python-headless>=5"]
 
 [build-system]
 requires = ["uv_build>=0.10.0,<0.11.0"]

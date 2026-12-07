@@ -18,6 +18,7 @@ class Server:
         self.store = Store(db, cache_dir)
         self.runner = Runner(self.store, Store(db, cache_dir), models_dir, self.emit)
         self.idle_timeout = idle_timeout
+        self.active_at = time.monotonic()  # last request answered or job finished
         self.stop = threading.Event()
         self.runner.skip = set(skip)
         for mid in skip:
@@ -58,6 +59,13 @@ class Server:
                 int(since) if since is not None else None,
             )
             return {"queued": r.submit(job)}
+        if method == "search":
+            return r.search(str(p["text"]))
+        if method == "embed":
+            return {"embedding": r.embed(str(p["text"]))}
+        if method == "refresh_collections":
+            r.refresh_collections()
+            return {}
         if method == "pause":
             r.pause()
             return {}
@@ -80,6 +88,7 @@ class Server:
             if line.strip():
                 with self.handling:
                     self.handle(line)
+                    self.active_at = time.monotonic()
             if self.stop.is_set():
                 break
         self.stop.set()
@@ -87,13 +96,14 @@ class Server:
 
     def serve(self) -> int:
         threading.Thread(target=self.read_loop, daemon=True).start()
-        idle_since = time.monotonic()
+        self.active_at = time.monotonic()
         while not self.stop.is_set():
             job = self.runner.next_job(timeout=0.5)
             if job is None:
-                if self.runner.status()["state"] == "idle" and time.monotonic() - idle_since > self.idle_timeout:
-                    self.emit({"event": "idle"})
-                    return 0
+                with self.handling:  # never exit in the middle of answering a request
+                    if self.runner.status()["state"] == "idle" and time.monotonic() - self.active_at > self.idle_timeout:
+                        self.emit({"event": "idle"})
+                        return 0
                 continue
             try:
                 self.runner.run(job)
@@ -105,5 +115,5 @@ class Server:
                 self.emit({"event": "error", "message": f"{type(e).__name__}: {e}"})
             finally:
                 self.runner.finish()
-                idle_since = time.monotonic()
+                self.active_at = time.monotonic()
         return 0

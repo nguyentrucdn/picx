@@ -16,6 +16,8 @@ def main() -> int:
     ap.add_argument("--skip", default="")
     a = ap.parse_args()
     skip = [int(x) for x in a.skip.split(",") if x.strip()]
+    # picx sends UTF-8; Windows would have Python read it as the system's one-byte encoding.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     return Server(a.db, a.cache_dir, a.models, a.idle_timeout, skip).serve()
 
 

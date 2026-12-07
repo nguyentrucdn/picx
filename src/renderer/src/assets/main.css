@@ -127,7 +127,11 @@ dialog.confirm p { color: var(--text-2); line-height: 1.5; }
 .info ul { margin: 0; padding-left: 16px; color: var(--text-2); font-size: 12px; }
 
 .searchbar { display: flex; gap: 6px; position: relative; }
-.searchbar input[type='search'] { width: 220px; }
+.searchbar input[type='search'] { width: 300px; }
+.search-note { padding: 0 16px 8px; font-size: 12px; color: var(--text-3); }
+.grid-header .save-search { margin-left: 12px; font-weight: 400; display: inline-flex; align-items: center; gap: 6px; }
+.grid-header form.save-search { margin-bottom: -5px; }
+.grid-header small.save-search { color: var(--text-3); font-size: 12px; }
 .searchbar button.active { border-color: var(--accent); color: var(--accent); }
 .filters { position: absolute; right: 0; top: 36px; z-index: 20; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 380px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); }
 .filters label { display: flex; flex-direction: column; gap: 4px; color: var(--text-2); font-size: 12px; }
@@ -142,6 +146,7 @@ dialog.confirm p { color: var(--text-2); line-height: 1.5; }
 .album-card .cover { aspect-ratio: 1; background: var(--bg-2); border-radius: 8px; overflow: hidden; cursor: pointer; display: grid; place-items: center; color: var(--text-3); }
 .album-card .cover img { width: 100%; height: 100%; object-fit: cover; }
 .album-card .cover:hover { outline: 2px solid var(--accent); }
+.album-card.hidden-card { opacity: 0.5; }
 .album-meta { display: flex; align-items: center; gap: 6px; padding: 6px 2px; }
 .album-meta .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .album-meta .n { color: var(--text-3); font-size: 12px; }

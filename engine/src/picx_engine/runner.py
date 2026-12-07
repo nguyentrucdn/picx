@@ -1,5 +1,6 @@
 """Analysis jobs: per-photo signals, then regrouping. Runs on a worker thread."""
 
+import base64
 import gc
 import os
 import sys
@@ -9,11 +10,16 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
+import numpy as np
+
+from . import collections
 from .grouping import PRESETS, build_groups
 from .imaging import exposure, load_preview, phash, sharpness
+from .matching import MATCH_MIN, match, query_vec
 from .models import Models
 from .scoring import Signals, rank_group
 from .store import Store
+from .text import TextEncoder
 
 CRASH_ERROR = "engine crashed on this file"
 REGROUP_EVERY_ITEMS = 200
@@ -62,6 +68,8 @@ class Runner:
         self._models: Models | None = None
         self._lowered = False
         self.skip: set[int] = set()
+        self._text = TextEncoder(models_dir)
+        self._images: tuple | None = None  # (stamp, ids, embeddings) of the last search
 
     # --- control (called from the reader thread) ---------------------------
     def submit(self, job: Job) -> int:
@@ -100,6 +108,26 @@ class Runner:
             if state == "idle" and self.jobs:
                 state = "running"
             return {"state": state, "done": self.done, "total": self.total}
+
+    # --- search and collections (reader thread; independent of any job) -------
+    def embed(self, text: str) -> str:
+        return base64.b64encode(np.asarray(query_vec(text, self._text), "<f4").tobytes()).decode()
+
+    def search(self, text: str) -> dict:
+        q = query_vec(text, self._text)
+        with self._count_lock:
+            stamp = self.count_store.embeddings_stamp()
+            if self._images is None or self._images[0] != stamp:
+                self._images = (stamp, *self.count_store.embeddings())
+            unanalyzed = self.count_store.unanalyzed()
+        _, ids, images = self._images
+        s = match(images, q)
+        order = [j for j in np.argsort(-s, kind="stable") if s[j] >= MATCH_MIN]
+        return {"hits": [[int(ids[j]), float(s[j])] for j in order], "unanalyzed": unanalyzed}
+
+    def refresh_collections(self) -> None:
+        with self._count_lock:
+            collections.refresh(self.count_store)
 
     # --- worker --------------------------------------------------------------
     def next_job(self, timeout: float) -> Job | None:
@@ -203,4 +231,8 @@ class Runner:
         groups = build_groups(items, must, cannot, PRESETS[preset])
         ranked = [rank_group([signals[i] for i in g]) for g in groups]
         self.store.replace_groups(ranked)
+        try:
+            collections.refresh(self.store)
+        except Exception as e:  # noqa: BLE001 — grouping must not fail because collections did
+            print(f"collections not refreshed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
         self.emit({"event": "groups", "count": len(ranked)})
