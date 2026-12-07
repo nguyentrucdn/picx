@@ -251,6 +251,58 @@ describe.runIf(posix)('PhoneService (fake phone)', () => {
   })
 })
 
+describe.runIf(posix)('Android (fake phone)', () => {
+  test('copies visible photos from every folder, and removes only the one deleted in picx, even with equal names', async () => {
+    const db = memDb()
+    const dir = await tmpDir()
+    await writeFile(join(dir, 'device.json'), JSON.stringify({ key: 'A-1', name: 'Nokia 7.2', kind: 'android' }))
+    const put = async (path: string, color: string) => {
+      await mkdir(join(dir, path, '..'), { recursive: true })
+      await makeJpeg(join(dir, path), { color })
+      await utimes(join(dir, path), NOV, NOV)
+    }
+    await put('DCIM/Camera/same.jpg', '#110000')
+    await put('Pictures/Camera/same.jpg', '#001100')
+    await put('DCIM/Camera/.trashed-1-old.jpg', '#000011')
+    await put('Pictures/.thumbnails/9.jpg', '#222222')
+    const archive = join(await tmpDir(), 'Nokia 7.2')
+    const s = start(db, dir)
+    const p = await until(s, (p) => p?.state === 'needs-archive')
+    expect(p!.kind).toBe('android')
+    await s.setArchive(p!.id, archive)
+    await until(s, (p) => p?.state === 'ready' && p.done === 2)
+    expect(files(archive)).toEqual(['2026-11/same (2).jpg', '2026-11/same.jpg'])
+
+    const second = getByPath(db, join(archive, '2026-11/same (2).jpg'))!
+    const trash = await tmpDir()
+    await trashMedia(db, [second.id], (path) => rename(path, join(trash, 'x.jpg')))
+    s.libraryChanged()
+    const [item] = s.removals(p!.id)
+    expect(await s.removeFromPhone(p!.id, [item.itemId])).toEqual({ removed: 1, skipped: [] })
+    expect(existsSync(join(dir, 'DCIM/Camera/same.jpg'))).toBe(true)
+    expect(existsSync(join(dir, 'Pictures/Camera/same.jpg'))).toBe(false)
+    expect(existsSync(join(dir, 'DCIM/Camera/.trashed-1-old.jpg'))).toBe(true)
+  })
+})
+
+test.runIf(posix)('a phone that suddenly lists nothing at all (locked) does not make picx forget photos to remove', async () => {
+  const db = memDb()
+  const dir = await phoneDir()
+  const archive = join(await tmpDir(), 'iPhone')
+  const s = start(db, dir)
+  const p = await until(s, (p) => p?.state === 'needs-archive')
+  await s.setArchive(p!.id, archive)
+  await until(s, (p) => p?.state === 'ready' && p.done === 2)
+  const trash = await tmpDir()
+  await trashMedia(db, [getByPath(db, join(archive, '2026-11/IMG_8756.JPG'))!.id], (path) => rename(path, join(trash, 'x.jpg')))
+  s.libraryChanged()
+  for (const f of ['202611_a', '202612_a']) await rename(join(dir, f), join(trash, f))
+  await new Promise((r) => setTimeout(r, 400))
+  const [item] = s.removals(p!.id)
+  expect(await s.removeFromPhone(p!.id, [item.itemId])).toEqual({ removed: 0, skipped: [{ itemId: item.itemId, reason: 'failed' }] })
+  expect(s.removals(p!.id)).toHaveLength(1)
+})
+
 describe.runIf(posix)('removing from the phone (fake phone)', () => {
   async function copied() {
     const db = memDb()

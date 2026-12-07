@@ -193,3 +193,14 @@ universal-binary build details.
 - AAE files are not in `mediaFiles`; they are sidecars of their photo and are added to the catalog by the helper.
 - An unlock is not reported to a waiting session; the helper re-opens it every few seconds.
 - Removal of a throwaway photo: confirmed by the user. Not yet checked: removing an edited photo; the Hidden album.
+
+## Android on macOS (2026-12-07)
+
+Same flow as the iPhone, through the same helper: an Android phone set to **PTP (Transfer photos)** is a USB camera to
+ImageCaptureCore. In charging or file-transfer mode macOS does not show it at all. Differences:
+
+- Every file is its own photo (no iPhone edit pairs); the phone folder is its full path (`DCIM/Camera`).
+- Hidden files and folders are skipped: `.thumbnails`, and `.trashed-…` files in the phone's own trash.
+- A phone that lists nothing is treated as locked, never as empty (so pending removals are not forgotten).
+- Any USB camera in PTP mode is accepted, so a digital camera shows up too.
+- Checked on a Nokia 7.2: list and copy. Not yet checked: removal, locking while connected.

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { PhoneRemovalResult, PhoneStatus } from '@shared/types'
+import type { PhoneKind, PhoneRemovalResult, PhoneStatus } from '@shared/types'
 import { usePhones } from '../lib/hooks'
 import { errorText, folderQuery, useApp } from '../store'
 import { PhoneRemoveDialog } from './PhoneRemoveDialog'
@@ -12,7 +12,7 @@ export function phoneLine(p: PhoneStatus): string {
     case 'locked':
       return 'Unlock to continue'
     case 'untrusted':
-      return 'Tap Trust on the iPhone'
+      return p.kind === 'iphone' ? 'Tap Trust on the iPhone' : 'Allow access on the phone'
     case 'needs-archive':
       return 'Choose a folder'
     case 'archive-unavailable':
@@ -24,7 +24,7 @@ export function phoneLine(p: PhoneStatus): string {
   }
 }
 
-function explain(r: PhoneRemovalResult): string {
+function explain(r: PhoneRemovalResult, kind: PhoneKind): string {
   const changed = r.skipped.filter((s) => s.reason === 'changed').length
   const gone = r.skipped.filter((s) => s.reason === 'gone').length
   const failed = r.skipped.filter((s) => s.reason === 'failed').length
@@ -33,7 +33,7 @@ function explain(r: PhoneRemovalResult): string {
     changed && `${plural(changed, 'photo')} kept: the phone now has a different photo under that name.`,
     gone && `${plural(gone, 'photo was', 'photos were')} already deleted on the phone.`,
     failed &&
-      `${plural(failed, 'photo')} could not be removed: the iPhone was locked, disconnected or refused. If iCloud Photos is on, the iPhone does not allow removing photos over the cable.`
+      `${plural(failed, 'photo')} could not be removed: the phone was locked, disconnected or refused.${kind === 'iphone' ? ' If iCloud Photos is on, the iPhone does not allow removing photos over the cable.' : ''}`
   ]
     .filter(Boolean)
     .join(' ')
@@ -76,8 +76,8 @@ export function PhoneView(props: { onLibraryChanged(): void }): React.JSX.Elemen
         <h1>📱 {p.name}</h1>
       </div>
       <div className="phone-body">
-        {p.state === 'locked' && <div className="phone-state">Unlock your iPhone to continue</div>}
-        {p.state === 'untrusted' && <div className="phone-state">Unlock your iPhone and tap Trust, then enter your passcode.</div>}
+        {p.state === 'locked' && <div className="phone-state">{p.kind === 'iphone' ? 'Unlock your iPhone to continue' : 'Unlock your phone to continue. If it is unlocked, set its USB option to PTP (Transfer photos).'}</div>}
+        {p.state === 'untrusted' && <div className="phone-state">{p.kind === 'iphone' ? 'Unlock your iPhone and tap Trust, then enter your passcode.' : 'Unlock your phone and set its USB option to PTP (Transfer photos).'}</div>}
         {p.state === 'needs-archive' && (
           <div className="phone-state">
             <p>Where should picx keep the photos from {p.name}? They are copied there as ordinary files, one folder per month.</p>
@@ -144,7 +144,7 @@ export function PhoneView(props: { onLibraryChanged(): void }): React.JSX.Elemen
           onCancel={() => setRemoving(false)}
           onDone={(r) => {
             setRemoving(false)
-            setResult(explain(r))
+            setResult(explain(r, p.kind))
           }}
         />
       )}

@@ -5,11 +5,11 @@ import { createReadStream, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { mkdir, rename, stat, utimes } from 'fs/promises'
 import { join, sep } from 'path'
-import type { PhoneRemoval, PhoneRemovalResult, PhoneState, PhoneStatus } from '@shared/types'
+import type { PhoneKind, PhoneRemoval, PhoneRemovalResult, PhoneState, PhoneStatus } from '@shared/types'
 import type { Db } from '../db/db'
 import { RpcClient } from '../engine/rpc'
 import { contentHash } from '../scan/hash'
-import { freeName, groupAssets, monthFolder, partPath, removeOwnPart, type Asset } from './archive'
+import { freeName, groupAssets, isPhonePhoto, monthFolder, partPath, removeOwnPart, type Asset } from './archive'
 import type { CatalogEvent, CatalogFile, DeviceEvent, DeviceState } from './protocol'
 import {
   getItem,
@@ -46,6 +46,7 @@ export interface PhoneServiceDeps {
 
 interface Connected {
   key: string
+  kind: PhoneKind
   phone: Phone
   device: DeviceState
   catalog: CatalogFile[] | null
@@ -171,7 +172,8 @@ export class PhoneService extends EventEmitter {
     for (const itemId of itemIds) {
       const it = pending.has(itemId) ? getItemById(this.deps.db, itemId) : null
       if (!it) continue
-      if (!d || d.device !== 'ready' || !d.catalog || !this.rpc) {
+      // An empty list means the phone is not sharing (an Android phone locks its storage), not that everything is gone.
+      if (!d || d.device !== 'ready' || !d.catalog?.length || !this.rpc) {
         result.skipped.push({ itemId, reason: 'failed' })
         continue
       }
@@ -252,6 +254,7 @@ export class PhoneService extends EventEmitter {
       const phone = upsertPhone(this.deps.db, e.key, e.name)
       const d = this.devices.get(e.key) ?? {
         key: e.key,
+        kind: e.kind ?? 'iphone',
         phone,
         device: e.state,
         catalog: null,
@@ -273,7 +276,7 @@ export class PhoneService extends EventEmitter {
   private onCatalog(e: CatalogEvent): void {
     const d = this.devices.get(e.key)
     if (!d) return
-    d.catalog = e.files
+    d.catalog = d.kind === 'android' ? e.files.filter(isPhonePhoto) : e.files
     this.kick(d)
     this.emitStatus()
   }
@@ -304,7 +307,7 @@ export class PhoneService extends EventEmitter {
     const archive = d.phone.archivePath!
     const again = d.again
     d.again = false
-    const todo = groupAssets(d.catalog).filter((a) => {
+    const todo = groupAssets(d.catalog, d.kind).filter((a) => {
       const it = getItem(this.deps.db, d.phone.id, this.keyOf(a))
       return !it || (again && it.state === 'gone_from_laptop')
     })
@@ -425,6 +428,7 @@ export class PhoneService extends EventEmitter {
     return {
       id: d.phone.id,
       name: d.phone.name,
+      kind: d.kind,
       state,
       archivePath: d.phone.archivePath,
       suggestedArchive: (this.deps.suggestArchive ?? ((n: string) => n))(d.phone.name),

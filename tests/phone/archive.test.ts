@@ -2,7 +2,7 @@ import { join } from 'path'
 import { describe, expect, test } from 'vitest'
 import { existsSync } from 'fs'
 import { writeFile } from 'fs/promises'
-import { freeName, groupAssets, monthFolder, partPath, removeOwnPart } from '../../src/main/phone/archive'
+import { freeName, groupAssets, isPhonePhoto, monthFolder, partPath, removeOwnPart } from '../../src/main/phone/archive'
 import { tmpDir } from '../fixtures/make'
 
 const f = (folder: string, name: string, size = 100, captured = 1000) => ({ folder, name, size, captured })
@@ -68,6 +68,27 @@ describe('groupAssets', () => {
       ['JIPVE3282.JPG', 3],
       ['IMG_3282.JPG', 1]
     ])
+  })
+
+  test('on Android every file is its own photo: names with the same number are unrelated', () => {
+    const g = groupAssets([f('DCIM/Camera', 'IMG_0001.jpg'), f('DCIM/Camera', 'IMG_E0001.jpg'), f('DCIM/Camera', 'IMG_0001.mp4')], 'android')
+    expect(g.map((a) => [a.asset, a.files.length])).toEqual([
+      ['IMG_0001.jpg', 1],
+      ['IMG_E0001.jpg', 1],
+      ['IMG_0001.mp4', 1]
+    ])
+  })
+
+  test('Android: hidden files (thumbnails, the phone’s own trash) and other files are not photos', () => {
+    const yes = [f('DCIM/Camera', 'IMG_20241005_101930.jpg'), f('Pictures/Office Lens', 'a b.jpg'), f('DCIM/Camera', 'VID_1.mp4'), f('DCIM/Camera', 'x.dng')]
+    const no = [
+      f('DCIM/Camera', '.trashed-1798551190-IMG_20231118_090730.jpg'),
+      f('Pictures/.thumbnails', '1000000555.jpg'),
+      f('DCIM/Camera/.inflight/x', 'a.jpg'),
+      f('DCIM/Camera', '.nomedia'),
+      f('DCIM/Camera', 'notes.txt')
+    ]
+    expect([...yes, ...no].filter(isPhonePhoto)).toEqual(yes)
   })
 
   test('without a photo, the video is the main file; AAE files never are', () => {

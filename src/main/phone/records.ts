@@ -178,6 +178,7 @@ export function pendingRemovals(db: Db, phoneId: number): PhoneItem[] {
   )
     .map(toItem)
     .filter((it) => {
+      if (it.files.length < 2) return true
       const kept = db.prepare("SELECT 1 FROM media WHERE path = ? AND size = ? AND status != 'missing'")
       return !it.files.some(
         (f) => f.name !== basename(it.mediaPath) && kept.get(join(dirname(it.mediaPath), f.name), f.size)

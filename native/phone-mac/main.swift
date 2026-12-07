@@ -30,7 +30,7 @@ func fileJSON(_ f: ICCameraFile, folder: String) -> [String: Any] {
 }
 
 if CommandLine.arguments.contains("--self-test") {
-  emit(["event": "device", "key": "SELFTEST", "name": "Self-test iPhone", "state": "ready"])
+  emit(["event": "device", "key": "SELFTEST", "name": "Self-test iPhone", "kind": "iphone", "state": "ready"])
   emit(["event": "catalog", "key": "SELFTEST", "files": [["folder": "202611_a", "name": "IMG_8756.JPG", "size": 289008, "captured": 1762480070000]]])
   exit(0)
 }
@@ -57,6 +57,21 @@ final class Helper: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate, I
   var retryTimer: Timer?
   var catalogTimers: [String: Timer] = [:]
 
+  func isApple(_ d: ICDevice) -> Bool { ["iPhone", "iPad", "iPod"].contains { (d.productKind ?? "").contains($0) } }
+
+  // Android has the same folder name in several places (DCIM/Camera, Pictures/Camera): name the whole path. iPhone
+  // folder names are unique, and picx's records of copied photos use the bare name.
+  func folderName(_ f: ICCameraFile, _ d: ICCameraDevice) -> String {
+    if isApple(d) { return f.parentFolder?.name ?? "" }
+    var path: [String] = []
+    var x = f.parentFolder
+    while let y = x {
+      path.insert(y.name ?? "", at: 0)
+      x = y.parentFolder
+    }
+    return path.joined(separator: "/")
+  }
+
   func key(_ d: ICDevice) -> String { d.persistentIDString ?? d.name ?? "unknown" }
 
   func start() {
@@ -67,7 +82,7 @@ final class Helper: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate, I
   }
 
   func state(_ d: ICDevice, _ s: String) {
-    emit(["event": "device", "key": key(d), "name": d.name ?? "iPhone", "state": s])
+    emit(["event": "device", "key": key(d), "name": d.name ?? "Phone", "kind": isApple(d) ? "iphone" : "android", "state": s])
   }
 
   // mediaFiles omits edit files (.AAE); they hang off their photo as sidecars, without a folder of their own.
@@ -75,7 +90,7 @@ final class Helper: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate, I
     var seen = Set<String>()
     var out: [(file: ICCameraFile, folder: String)] = []
     for f in (d.mediaFiles ?? []).compactMap({ $0 as? ICCameraFile }) {
-      let folder = f.parentFolder?.name ?? ""
+      let folder = folderName(f, d)
       for x in [f] + (f.sidecarFiles ?? []).compactMap({ $0 as? ICCameraFile }) where seen.insert("\(folder)/\(x.name ?? "")").inserted {
         out.append((x, folder))
       }
@@ -118,8 +133,8 @@ final class Helper: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate, I
   // browser
   func deviceBrowser(_ browser: ICDeviceBrowser, didAdd device: ICDevice, moreComing: Bool) {
     guard let cam = device as? ICCameraDevice else { return }
-    let kind = cam.productKind ?? ""
-    guard kind.contains("iPhone") || kind.contains("iPad") else { return } // other cameras: a later phase
+    // iPhones, and whatever else speaks PTP over USB: Android phones set to "PTP" look like any camera. Not memory cards.
+    guard isApple(cam) || cam.transportType == ICDeviceTransport.transportTypeUSB.rawValue else { return }
     devices[key(cam)] = cam
     cam.delegate = self
     retryAt[key(cam)] = Date().addingTimeInterval(cam.isAccessRestrictedAppleDevice ? retryLocked : retryLoading)
@@ -154,6 +169,10 @@ final class Helper: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate, I
   }
   func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
     if device.isAccessRestrictedAppleDevice || !device.hasOpenSession { return }
+    if !isApple(device) && allFiles(device).isEmpty { // a locked Android phone shares nothing: ask again until it does
+      retryAt[key(device)] = Date().addingTimeInterval(retryLocked)
+      return state(device, "locked")
+    }
     ready.insert(key(device))
     state(device, "ready")
     sendCatalog(device)
@@ -222,7 +241,7 @@ final class Helper: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate, I
       }
       if targets.isEmpty { return emit(["id": id, "result": ["deleted": 0, "failed": failed]]) }
       d.requestDeleteFiles(targets, deleteFailed: { refused in
-        for (_, f) in refused { failed.append(["folder": f.parentFolder?.name ?? "", "name": f.name ?? "", "error": "refused by the phone"]) }
+        for (_, f) in refused { failed.append(["name": f.name ?? "", "error": "refused by the phone"]) }
       }, completion: { _, error in
         DispatchQueue.main.async {
           if let error { return emit(["id": id, "error": "delete failed: \(error.localizedDescription)"]) }

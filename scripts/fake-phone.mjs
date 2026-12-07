@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fake phone helper for tests: serves PICX_FAKE_PHONE_DIR as one phone over the helper protocol
 // (src/main/phone/protocol.ts). Never shipped.
-//   <dir>/device.json  {"key","name"}       absent → no phone connected
+//   <dir>/device.json  {"key","name","kind"} absent → no phone connected
 //   <dir>/locked, <dir>/untrusted           present → that state
 //   <dir>/fail-after   N                    the helper exits (as if unplugged) during download number N+1
 //   <dir>/hang                              calls are never answered (a phone that stopped responding)
@@ -24,13 +24,15 @@ function device() {
 const state = () => (existsSync(join(dir, 'untrusted')) ? 'untrusted' : existsSync(join(dir, 'locked')) ? 'locked' : 'ready')
 function catalog() {
   const files = []
-  for (const folder of readdirSync(dir).sort()) {
-    if (SPECIAL.has(folder) || !statSync(join(dir, folder)).isDirectory()) continue
+  const walk = (folder) => {
     for (const name of readdirSync(join(dir, folder)).sort()) {
+      if (!folder && SPECIAL.has(name)) continue
       const s = statSync(join(dir, folder, name))
-      files.push({ folder, name, size: s.size, captured: Math.round(s.mtimeMs) })
+      if (s.isDirectory()) walk(folder ? `${folder}/${name}` : name)
+      else if (folder) files.push({ folder, name, size: s.size, captured: Math.round(s.mtimeMs) })
     }
   }
+  walk('')
   return files
 }
 
@@ -44,7 +46,7 @@ function poll() {
       const [key, name] = last.split('|')
       send({ event: 'device', key, name, state: 'gone' })
     }
-    if (d) send({ event: 'device', key: d.key, name: d.name, state: state() })
+    if (d) send({ event: 'device', key: d.key, name: d.name, kind: d.kind, state: state() })
     last = now
     lastCatalog = ''
   }

@@ -41,7 +41,8 @@ export function PhoneRemoveDialog(props: { phone: PhoneStatus; onCancel(): void;
       }}
     >
       <p>
-        They are deleted from the iPhone <strong>permanently</strong>: they do not go to Recently Deleted on the phone. The
+        They are deleted from the {props.phone.kind === 'iphone' ? 'iPhone' : 'phone'} <strong>permanently</strong>: they do not go to{' '}
+        {props.phone.kind === 'iphone' ? 'Recently Deleted on the phone' : 'the phone’s trash'}. The
         copies you removed in picx stay in this computer’s trash until you empty it. Each photo is checked against the copy
         picx made before it is removed; any that changed on the phone are kept.
       </p>

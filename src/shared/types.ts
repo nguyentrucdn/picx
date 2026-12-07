@@ -153,10 +153,13 @@ export type UpdateState =
 
 export type PhoneState = 'locked' | 'untrusted' | 'needs-archive' | 'archive-unavailable' | 'copying' | 'ready'
 
+export type PhoneKind = 'iphone' | 'android'
+
 /** A connected phone, as the sidebar and the phone screen show it. */
 export interface PhoneStatus {
   id: number
   name: string
+  kind: PhoneKind
   state: PhoneState
   archivePath: string | null
   /** Where picx suggests keeping the phone's photos (`~/Pictures/<name>`). */

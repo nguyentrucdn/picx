@@ -1,6 +1,7 @@
 import { rm } from 'fs/promises'
 import { basename, dirname, extname, join } from 'path'
 import { classify } from '@shared/formats'
+import type { PhoneKind } from '@shared/types'
 import type { CatalogFile } from './protocol'
 
 /** Archive subfolder for a capture time: the local month, `YYYY-MM`. */
@@ -56,10 +57,16 @@ function rank(name: string): number {
   return 9
 }
 
-export function groupAssets(files: CatalogFile[]): Asset[] {
+/** An Android file worth copying: a photo or video, not hidden (thumbnails, `.trashed-…` files in the phone's own trash). */
+export function isPhonePhoto(f: { folder: string; name: string }): boolean {
+  return classify(f.name) != null && ![...f.folder.split('/'), f.name].some((part) => part.startsWith('.'))
+}
+
+/** iPhone files that share a number are one photo; on Android such names are a coincidence, so every file stands alone. */
+export function groupAssets(files: CatalogFile[], kind: PhoneKind = 'iphone'): Asset[] {
   const groups = new Map<string, { folder: string; asset: string; files: CatalogFile[] }>()
   for (const f of files) {
-    const m = IPHONE.exec(f.name)
+    const m = kind === 'iphone' ? IPHONE.exec(f.name) : null
     const asset = !m ? f.name : /^IMG_$/i.test(m[1]) ? m[3] : m[1] + m[3]
     const k = `${f.folder}\u0000${asset}`
     const g = groups.get(k) ?? { folder: f.folder, asset, files: [] }
