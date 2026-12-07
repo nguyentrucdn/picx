@@ -210,3 +210,33 @@ def test_a_regroup_request_runs_between_photos_of_a_long_job(tmp_path, engine_fa
     first_groups = next(i for i, m in enumerate(events) if m["event"] == "groups")
     last_item = max(i for i, m in enumerate(events) if m["event"] == "progress" and m.get("current") is not None)
     assert first_groups < last_item  # regrouped before the analysis finished
+
+
+def test_a_request_is_answered_before_the_engine_stops_on_missing_models(tmp_path, monkeypatch):
+    from picx_engine.server import EXIT_MODELS_BROKEN, Server
+
+    db, cache = setup_library(tmp_path)
+    s = Server(db, cache, str(tmp_path / "no-models"), 60, [])
+    out = []
+    s.emit = out.append
+    s.runner.emit = out.append
+    submit = s.runner.submit
+
+    def slow_submit(job):  # the job has failed long before its request is answered
+        n = submit(job)
+        time.sleep(1.5)
+        return n
+
+    s.runner.submit = slow_submit
+    done = threading.Event()
+
+    def stdin():
+        yield json.dumps({"id": 1, "method": "analyze", "params": {"ids": None, "mode": "auto", "foreground": True}})
+        done.wait(30)
+
+    monkeypatch.setattr(sys, "stdin", stdin())
+    try:
+        assert s.serve() == EXIT_MODELS_BROKEN
+        assert [m.get("id") or m.get("event") for m in out] == [1, "error"]
+    finally:
+        done.set()

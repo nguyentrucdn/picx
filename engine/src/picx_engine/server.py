@@ -14,6 +14,7 @@ from .store import Store
 class Server:
     def __init__(self, db: str, cache_dir: str, models_dir: str, idle_timeout: float, skip: list[int]):
         self.out_lock = threading.Lock()
+        self.handling = threading.Lock()  # held while a request is carried out and answered
         self.store = Store(db, cache_dir)
         self.runner = Runner(self.store, Store(db, cache_dir), models_dir, self.emit)
         self.idle_timeout = idle_timeout
@@ -77,7 +78,8 @@ class Server:
     def read_loop(self) -> None:
         for line in sys.stdin:
             if line.strip():
-                self.handle(line)
+                with self.handling:
+                    self.handle(line)
             if self.stop.is_set():
                 break
         self.stop.set()
@@ -96,7 +98,8 @@ class Server:
             try:
                 self.runner.run(job)
             except ModelsUnavailable as e:
-                self.emit({"event": "error", "fatal": True, "message": f"models unavailable: {e}"})
+                with self.handling:  # answer the request that started this job before exiting
+                    self.emit({"event": "error", "fatal": True, "message": f"models unavailable: {e}"})
                 return EXIT_MODELS_BROKEN
             except Exception as e:  # noqa: BLE001
                 self.emit({"event": "error", "message": f"{type(e).__name__}: {e}"})

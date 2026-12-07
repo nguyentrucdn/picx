@@ -133,6 +133,8 @@ test('rotate and flip are saved as edits; the thumbnail turns', async () => {
   const id = await idOf('t2.jpg')
   await win.keyboard.press(']')
   await expect.poll(() => win.evaluate((i) => window.picx.getEdits(i).then((e) => e?.params.rotate90 ?? 0), id)).toBe(1)
+  // the edit is saved before its thumbnail is written
+  await expect.poll(() => win.evaluate((i) => window.picx.getEdits(i).then((e) => e?.derivativesReady), id)).toBe(true)
   const dims = await win.evaluate(async (i) => {
     const e = await window.picx.getEdits(i)
     const img = new Image()
