@@ -1,9 +1,10 @@
-// Fails when the packaged CV engine contains OpenCV or FFmpeg (licensing: no bundled codecs, §7.5).
+// Fails when the packaged CV engine contains OpenCV or FFmpeg (licensing: no bundled codecs, §7.5), or parts it doesn't
+// use that only make it bigger (AVIF, build-time onnx).
 import { readdirSync, statSync } from 'fs'
 import { join, relative } from 'path'
 
 const root = process.argv[2] ?? 'engine/dist/picx-engine'
-const FORBIDDEN = /(^|[\\/])(cv2|opencv[^\\/]*)([\\/]|$)|libav(codec|format|util|filter|device)|libsw(scale|resample)|ffmpeg|libopencv/i
+const FORBIDDEN = /(^|[\\/])(cv2|opencv[^\\/]*)([\\/]|$)|libav(codec|format|util|filter|device)|libsw(scale|resample)|ffmpeg|libopencv|libavif|[\\/]onnx[\\/]/i
 
 function* walk(dir) {
   for (const name of readdirSync(dir)) {

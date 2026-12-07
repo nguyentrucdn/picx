@@ -9,5 +9,7 @@
 | `face_landmarks.onnx` | MediaPipe Face Landmarker face-mesh model (`face_landmarks_detector.tflite`), converted to ONNX with tf2onnx — https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker | Apache-2.0 |
 | `face_blendshapes.onnx` | MediaPipe Face Landmarker blendshape model (`face_blendshapes.tflite`), converted to ONNX with tf2onnx | Apache-2.0 |
 
+`sface.onnx` is modified: its weights are stored at half precision (see `scripts/fetch_models.py`).
+
 The MediaPipe models were converted from their TFLite form without modification of weights
 (see `scripts/convert_mediapipe.py`). Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

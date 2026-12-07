@@ -32,6 +32,33 @@ MODELS = {
     ),
 }
 
+# Stored at half precision after download (half the size, same answers): the checksum of the result.
+HALVED = {"sface.onnx": "719ca5c8494b945edd7a3cab1865fa5f858a595b3351bbf28f44129f9aca798c"}
+
+
+def halve(src: Path, dst: Path) -> None:
+    """Store a model's weights as 16-bit floats; they become 32-bit again when it loads."""
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    m = onnx.load(src)
+    g = m.graph
+    names = {t.name for t in g.initializer}
+    weights, casts = [], []
+    for t in g.initializer:
+        if t.data_type == TensorProto.FLOAT and np.prod(t.dims) > 1000:
+            weights.append(numpy_helper.from_array(numpy_helper.to_array(t).astype(np.float16), f"{t.name}_half"))
+            casts.append(helper.make_node("Cast", [f"{t.name}_half"], [t.name], to=TensorProto.FLOAT))
+        else:
+            weights.append(t)
+    nodes, inputs = [*casts, *g.node], [i for i in g.input if i.name not in names]
+    for field, value in ((g.node, nodes), (g.initializer, weights), (g.input, inputs)):
+        kept = [type(v).FromString(v.SerializeToString()) for v in value]
+        del field[:]
+        field.extend(kept)
+    dst.write_bytes(m.SerializeToString(deterministic=True))
+
 
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
@@ -48,7 +75,8 @@ def main() -> int:
     dest.mkdir(parents=True, exist_ok=True)
     for name, (url, digest) in MODELS.items():
         out = dest / name
-        if out.exists() and sha256(out) == digest:
+        final = HALVED.get(name, digest)
+        if out.exists() and sha256(out) == final:
             print(f"ok      {name}")
             continue
         print(f"fetch   {name}")
@@ -61,6 +89,14 @@ def main() -> int:
             tmp.unlink()
             print(f"error   {name}: checksum mismatch", file=sys.stderr)
             return 1
+        if name in HALVED:
+            full, tmp = tmp, out.with_suffix(".half.part")
+            halve(full, tmp)
+            full.unlink()
+            if sha256(tmp) != final:
+                print(f"error   {name}: halved checksum is {sha256(tmp)}", file=sys.stderr)
+                tmp.unlink()
+                return 1
         tmp.replace(out)
     return 0
 

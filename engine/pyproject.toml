@@ -18,7 +18,12 @@ picx-engine = "picx_engine.__main__:main"
 
 [dependency-groups]
 # opencv is test-only: its wheels bundle FFmpeg, which the shipped engine must not include.
-dev = ["pytest>=8", "pyinstaller>=6", "opencv-python-headless>=5"]
+dev = [
+    "pytest>=8",
+    "pyinstaller>=6",
+    "opencv-python-headless>=5",
+    "onnx>=1.17",
+]
 
 [build-system]
 requires = ["uv_build>=0.10.0,<0.11.0"]

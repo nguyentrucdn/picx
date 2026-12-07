@@ -9,6 +9,9 @@ files:
   - 'package.json'
   - '!**/.vscode/*'
   - '!{src,tests,e2e,docs,scripts,engine}/**'
+# picx is in English only; this drops Chromium's other languages
+electronLanguages: [en]
+afterAllArtifactBuild: scripts/shrink-dmg.mjs
 asarUnpack:
   - '**/node_modules/sharp/**'
   - '**/node_modules/@img/**'
@@ -51,6 +54,8 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
 dmg:
+  # Recompressed after the build (scripts/shrink-dmg.mjs), which would make its update checksum wrong. Updates use the zip.
+  writeUpdateInfo: false
   artifactName: ${name}-${version}-${arch}.${ext}
 linux:
   target:
