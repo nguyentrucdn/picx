@@ -19,7 +19,14 @@ const MIME: Record<string, string> = {
   '.m4v': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
-  '.mkv': 'video/x-matroska'
+  '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.wav': 'audio/wav',
+  '.aif': 'audio/aiff',
+  '.aiff': 'audio/aiff',
+  '.flac': 'audio/flac'
 }
 
 export const mimeOf = (path: string): string => MIME[extOf(path)] ?? 'application/octet-stream'

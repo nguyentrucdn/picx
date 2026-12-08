@@ -1,7 +1,8 @@
 import type {
-  Album, AppSettings, DefaultViewer, UserPreset, VideoEdit, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
+  Album, AppSettings, DefaultViewer, UserPreset, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
   MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, PhoneSyncState, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
+import type { VideoJob } from './videoEdits'
 import type { EditParams } from './edits'
 
 export interface LibraryStatus {
@@ -82,8 +83,10 @@ export interface PicxInvokeApi {
   savePresets(list: UserPreset[]): Promise<UserPreset[]>
   /** Whether videos can be trimmed, rotated and muted here. */
   canEditVideo(): Promise<boolean>
-  /** Save part of a video as a new file beside it; null when cancelled. Progress arrives through onVideoProgress. */
-  saveVideo(id: number, edit: VideoEdit): Promise<{ path: string } | null>
+  /** Save an edited video as a new file beside the (first) original; null when cancelled. Progress arrives through onVideoProgress. */
+  saveVideo(job: VideoJob): Promise<{ path: string } | null>
+  /** Ask for a music file to put under a video; it plays from picx://probe/<token>. */
+  chooseMusic(): Promise<{ token: string; name: string } | null>
   cancelVideo(): Promise<void>
   /** Save a frame of a video (PNG) as a photo beside it. */
   saveFrame(id: number, png: Uint8Array, atMs: number): Promise<{ path: string }>
@@ -203,7 +206,7 @@ export const INVOKE_METHODS = [
   'putBackInCollection', 'refreshCollections',
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
   'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
-  'copyMedia', 'copyPng', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
+  'copyMedia', 'copyPng', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]

@@ -13,7 +13,7 @@ const out = join(dir, 'dist')
 mkdirSync(out, { recursive: true })
 const slices = ['arm64', 'x86_64'].map((arch) => {
   const bin = join(out, `picx-phone-${arch}`)
-  execFileSync('xcrun', ['swiftc', '-O', '-target', `${arch}-apple-macos13`, join(dir, 'main.swift'), '-o', bin], { stdio: 'inherit' })
+  execFileSync('xcrun', ['swiftc', '-O', '-target', `${arch}-apple-macos13`, join(dir, 'main.swift'), join(dir, 'video.swift'), '-o', bin], { stdio: 'inherit' })
   return bin
 })
 execFileSync('lipo', ['-create', ...slices, '-output', join(out, 'picx-phone')], { stdio: 'inherit' })

@@ -264,15 +264,6 @@ export interface UserPreset {
   look: Look
 }
 
-/** Part of a video to save as a new one. */
-export interface VideoEdit {
-  startMs: number
-  endMs: number
-  /** Quarter turns clockwise. */
-  turns: number
-  mute: boolean
-}
-
 /** Sync to phone: new photos and videos in the chosen folders go to the user's iPhone. */
 export interface PhoneSyncState {
   on: boolean

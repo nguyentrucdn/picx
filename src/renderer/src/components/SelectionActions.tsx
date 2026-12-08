@@ -39,9 +39,25 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
     }
   }, [single, groupsVersion])
 
+  // The selected videos, oldest first, when there is nothing else.
+  const [joinable, setJoinable] = useState<MediaItem[]>([])
+  useEffect(() => {
+    setJoinable([])
+    if (selection.size < 2 || selection.size > 50) return
+    let alive = true
+    void (async () => {
+      if (!(await window.picx.canEditVideo())) return
+      const list = await Promise.all([...selection].map((id) => window.picx.getMedia(id)))
+      if (alive && list.every((m) => m?.kind === 'video')) setJoinable((list as MediaItem[]).sort((a, b) => a.takenAt - b.takenAt))
+    })()
+    return () => {
+      alive = false
+    }
+  }, [selection])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.target instanceof HTMLInputElement || useApp.getState().viewerIndex != null || useApp.getState().editing) return
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || useApp.getState().viewerIndex != null || useApp.getState().editing || useApp.getState().editingVideo) return
       if ((e.key === 'Delete' || e.key === 'Backspace') && useApp.getState().selection.size) {
         e.preventDefault()
         setTrashing([...useApp.getState().selection])
@@ -156,6 +172,11 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       {grouped && (
         <button onClick={() => useApp.getState().reviewGroupOf(grouped)} title="Review this photo’s group of similar photos">
           Review group
+        </button>
+      )}
+      {joinable.length > 1 && (
+        <button title="Make one video of these" onClick={() => useApp.setState({ editingVideo: joinable[0], joining: joinable.slice(1) })}>
+          Join videos
         </button>
       )}
       {ids.length === 1 && (

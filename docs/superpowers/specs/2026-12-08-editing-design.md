@@ -16,3 +16,13 @@ Not now: AI editing, RAW, a video timeline.
 Photo edits stay parameters stored per photo and rendered by the one WebGL pipeline, so preview, export, copy, print and
 share agree. Detail effects are sized relative to the photo, so a small preview and the full export look alike. Edits
 saved by older versions keep their look: every new parameter's default does nothing.
+
+## More video editing (asked for 2026-12-08: "build 1, 3 and then 2"; no stabilising)
+
+1. Cut out parts, filmstrip, frame steps, speed, smaller files, volume and fades. 3. Join videos, music, text.
+2. Crop, straighten, light and colour.
+
+Videos laid end to end make one timeline; what is kept of it is a list of parts (`src/shared/videoEdits.ts`). The window
+previews that; macOS makes the file (`native/phone-mac/video.swift`). Geometry is the photo editor's matrix and colours are a
+table drawn by its shader, so both agree. One untouched part is copied without loss; several are re-encoded, because
+Chromium plays copied cuts wrongly. HDR stays HDR (HLG); its colours in the preview are only close.

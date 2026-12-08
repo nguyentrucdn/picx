@@ -24,6 +24,7 @@ function App(): React.JSX.Element {
   const view = useApp((s) => s.view)
   const editing = useApp((s) => s.editing)
   const editingVideo = useApp((s) => s.editingVideo)
+  const joining = useApp((s) => s.joining)
   const query = useApp((s) => s.query)
   const thumbSize = useApp((s) => s.thumbSize)
   const setView = useApp((s) => s.setView)
@@ -57,7 +58,7 @@ function App(): React.JSX.Element {
       {content}
       <StatusBar />
       <UpdateBanner />
-      {editingVideo && <VideoEditor key={editingVideo.id} item={editingVideo} />}
+      {editingVideo && <VideoEditor key={editingVideo.id} item={editingVideo} joining={joining} />}
       {editing && <Editor key={editing.id} item={editing} />}
     </div>
   )

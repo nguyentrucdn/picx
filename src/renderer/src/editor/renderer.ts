@@ -90,6 +90,18 @@ export class EditRenderer {
     this.upload(src, width, height)
   }
 
+  /** A video's picture of the moment. (Only for edits without detail effects: those need more preparation.) */
+  setFrame(src: TexImageSource, width: number, height: number): void {
+    if (!this.texture) return this.setSource(src, width, height)
+    this.source = src
+    this.srcW = width
+    this.srcH = height
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.texture)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
+  }
+
   private upload(src: TexImageSource, w: number, h: number): void {
     this.retouchKey = NONE
     this.maskKey = ''

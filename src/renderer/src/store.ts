@@ -26,6 +26,8 @@ export interface AppState {
   openEditor(item: MediaItem): void
   /** Video open in the video editor. */
   editingVideo: MediaItem | null
+  /** Videos to put after it. */
+  joining: MediaItem[]
   closeEditor(saved?: { id: number; version: number }): void
   setView(view: View): void
   /** Phone shown on the phone screen. */
@@ -83,6 +85,7 @@ export const useApp = create<AppState>((set) => ({
   similarAll: false,
   editing: null,
   editingVideo: null,
+  joining: [],
   openEditor: (item) => set({ editing: item }),
   lastEdit: null,
   closeEditor: (saved) => set(saved ? { editing: null, lastEdit: saved } : { editing: null }),

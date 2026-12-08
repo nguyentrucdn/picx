@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { statSync } from 'fs'
 import { basename, dirname, extname } from 'path'
+import type { ProbeTokens } from './mediaUrl'
 import { channel, USER_ERRORS, type InvokeMethod, type PicxInvokeApi } from '@shared/api'
 import type { AppSettings } from '@shared/types'
 import {
@@ -53,6 +54,7 @@ export interface IpcHooks {
   sync?: PhoneSync
   search?: ContentSearch
   video?: VideoEditor
+  tokens?: ProbeTokens
   onVideoProgress?(done: number): void
 }
 
@@ -249,11 +251,18 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
       return version
     },
     canEditVideo: () => hooks.video?.available ?? false,
-    saveVideo: async (id, e) => {
+    saveVideo: async (job) => {
       if (!hooks.video) throw new Error(USER_ERRORS.notFound)
-      const path = await hooks.video.save(pathOf(id), e, (p) => hooks.onVideoProgress?.(p))
+      const path = await hooks.video.save(job, { clips: job.clips.map((c) => pathOf(c.id)), music: job.music ? (hooks.tokens?.get(job.music.token) ?? null) : null }, (p) => hooks.onVideoProgress?.(p))
       if (path) exported.add(path)
       return path ? { path } : null
+    },
+    chooseMusic: async () => {
+      const win = BrowserWindow.getFocusedWindow()
+      const opts = { properties: ['openFile' as const], filters: [{ name: 'Music', extensions: ['mp3', 'm4a', 'aac', 'wav', 'aif', 'aiff', 'flac'] }] }
+      const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      if (r.canceled || !r.filePaths[0] || !hooks.tokens) return null
+      return { token: hooks.tokens.register(r.filePaths[0]), name: basename(r.filePaths[0]) }
     },
     cancelVideo: () => hooks.video?.cancel(),
     saveFrame: async (id, png, atMs) => {

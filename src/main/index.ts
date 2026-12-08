@@ -353,7 +353,7 @@ app.whenReady().then(async () => {
       openLibrary: () => openLibrary?.(),
       defaultViewer: (set) => defaultViewer(helperPath, set)
     },
-    { updates, canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), video: videoEditor, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
+    { updates, canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), video: videoEditor, tokens, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
   )
   if (received.length) openFiles([...new Set(received.splice(0))])
   else openLibrary()

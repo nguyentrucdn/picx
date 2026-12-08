@@ -5,8 +5,8 @@
 //   picx-phone              run (events on stdout, calls on stdin)
 //   picx-phone --self-test  print one sample of each event, for the protocol test
 //   picx-phone --default-viewer <picx.app> [photos|videos]  whether that app opens them, after making it so if asked
-//   picx-phone --edit-video <in> <out> <start ms> <end ms> <quarter turns clockwise> <mute 0|1>
-//                           part of a video as a new file, without re-encoding; prints {"progress":0–1}, then {"done":ms} or {"error":…}
+//   picx-phone --make-video <specification.json>  a new video from parts of others (see video.swift); prints {"progress":0–1},
+//                           then {"done":ms,"copied":whether the picture is as it was} or {"error":…}
 //   picx-phone --video-info <file>  {"ms":…,"width":…,"height":…,"sound":…} as played
 import AVFoundation
 import AppKit
@@ -84,49 +84,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--video-info"), CommandLine.arg
   exit(0)
 }
 
-if let i = CommandLine.arguments.firstIndex(of: "--edit-video"), CommandLine.arguments.count > i + 6 {
-  let a = Array(CommandLine.arguments[(i + 1)...])
-  func fail(_ s: String) -> Never {
-    emit(["error": s])
-    exit(1)
-  }
-  let asset = AVURLAsset(url: URL(fileURLWithPath: a[0]), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-  let out = URL(fileURLWithPath: a[1])
-  guard let startMs = Int64(a[2]), let endMs = Int64(a[3]), let turns = Int(a[4]) else { fail("bad arguments") }
-  guard let source = asset.tracks(withMediaType: .video).first else { fail("macOS can’t read this video.") }
-  if FileManager.default.fileExists(atPath: out.path) { fail("A file with that name already exists.") }
-  let range = CMTimeRange(start: CMTime(value: startMs, timescale: 1000), end: CMTime(value: endMs, timescale: 1000))
-    .intersection(CMTimeRange(start: .zero, duration: asset.duration))
-  if range.isEmpty { fail("Nothing is left of the video.") }
-  let comp = AVMutableComposition()
-  do {
-    let v = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
-    try v.insertTimeRange(range, of: source, at: .zero)
-    // turn it as shown, then move it back to the origin
-    var t = source.preferredTransform.concatenating(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
-    let box = CGRect(origin: .zero, size: source.naturalSize).applying(t)
-    t = t.concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
-    v.preferredTransform = t
-    if a[5] != "1" {
-      for s in asset.tracks(withMediaType: .audio) {
-        let track = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-        try track.insertTimeRange(range.intersection(s.timeRange), of: s, at: .zero)
-      }
-    }
-  } catch { fail(error.localizedDescription) }
-  guard let session = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else { fail("macOS can’t save this video.") }
-  let mp4 = ["mp4", "m4v"].contains((a[0] as NSString).pathExtension.lowercased())
-  let type: AVFileType = mp4 && session.supportedFileTypes.contains(.mp4) ? .mp4 : .mov
-  session.outputURL = out
-  session.outputFileType = type
-  session.metadata = asset.metadata // when and where it was taken
-  session.exportAsynchronously {
-    if session.status == .completed { emit(["done": Int(comp.duration.seconds * 1000)]) } else { emit(["error": session.error?.localizedDescription ?? "The video couldn’t be saved."]) }
-    exit(session.status == .completed ? 0 : 1)
-  }
-  let timer = Timer(timeInterval: 0.2, repeats: true) { _ in emit(["progress": Double(session.progress)]) }
-  RunLoop.main.add(timer, forMode: .common)
-  RunLoop.main.run()
+if let i = CommandLine.arguments.firstIndex(of: "--make-video"), CommandLine.arguments.count > i + 1 {
+  makeVideo(CommandLine.arguments[i + 1])
 }
 
 // MARK: - devices

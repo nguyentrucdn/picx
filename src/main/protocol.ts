@@ -32,7 +32,7 @@ export function handlePicxProtocol(db: Db, userData: string, tokens: ProbeTokens
     }
     const range = req.headers.get('range')
     const res =
-      range || r.mime.startsWith('video/')
+      range || /^(video|audio)\//.test(r.mime)
         ? await fileResponse(r.file, r.mime, range)
         : await net.fetch(pathToFileURL(r.file).toString(), { bypassCustomProtocolHandlers: true })
     const out = new Headers(res.headers)
