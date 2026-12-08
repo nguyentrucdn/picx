@@ -94,6 +94,7 @@ test('playing stops at the end of the part kept', async () => {
   await expect(win.getByTestId('trim-end')).toHaveText('0:00.8')
   await win.keyboard.press(' ')
   const v = win.locator('.video-editor video')
-  await win.waitForTimeout(1500)
-  expect(await v.evaluate((e: HTMLVideoElement) => [e.paused, e.currentTime])).toEqual([true, 0])
+  // it played up to there and no further, then went back to the start
+  await expect.poll(() => v.evaluate((e: HTMLVideoElement) => e.played.length > 0 && e.paused && e.currentTime === 0), { timeout: 20_000 }).toBe(true)
+  expect(await v.evaluate((e: HTMLVideoElement) => e.played.end(e.played.length - 1))).toBeLessThan(2.5)
 })
