@@ -5,6 +5,7 @@ import { join, resolve } from 'path'
 import sharp from 'sharp'
 import type {} from '../src/preload/index.d'
 import { normalizeEdits } from '../src/shared/edits'
+import { skipWithoutWebGL } from './webgl'
 
 // Send to phone, with this test fetching what the page on the phone would.
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0' // picx makes its own certificate
@@ -55,20 +56,9 @@ test('set up, choose a folder, and new photos wait for the phone', async () => {
   await expect(win.getByTestId('sync-status')).toContainText('1 item sent so far.')
 })
 
-test('an edited photo is sent as edited', async () => {
-  await photo('edit me.jpg', 120)
-  const find = (): Promise<number | undefined> => win.evaluate(async () => (await window.picx.queryMedia({ sort: 'taken_desc' }, 0, 10)).find((m) => m.name === 'edit me.jpg')?.id)
-  await expect.poll(find, { timeout: 20_000 }).toBeTruthy()
-  const jpeg = await sharp({ create: { width: 30, height: 20, channels: 3, background: '#fff' } }).jpeg().toBuffer()
-  await win.evaluate(async ({ id, params, bytes }) => window.picx.saveEdits(id, params, new Uint8Array(bytes)), { id: (await find())!, params: normalizeEdits({ exposure: 3 }), bytes: [...jpeg] })
-  await expect.poll(list, { timeout: 30_000 }).toHaveLength(1)
-  const sent = Buffer.from(await (await fetch((await list())[0])).arrayBuffer())
-  const red = async (b: Buffer): Promise<number> => (await sharp(b).stats()).channels[0].mean
-  expect(await red(sent)).toBeGreaterThan((await red(await readFile(join(dir, 'edit me.jpg')))) + 50)
-})
-
 test('the page saves what is ticked, and tells picx', async () => {
   await photo('third.jpg', 60)
+  await photo('fourth.jpg', 170)
   await expect.poll(list, { timeout: 20_000 }).toHaveLength(2)
   const preload = join(await mkdtemp(join(tmpdir(), 'picx-sync-pre-')), 'p.js')
   await writeFile(preload, 'window.shared=[];navigator.canShare=()=>true;navigator.share=async d=>{if(window.cancel){const e=new Error();e.name="AbortError";throw e}window.shared.push(d.files.map(f=>[f.name,f.type,f.size]))}')
@@ -95,7 +85,7 @@ test('the page saves what is ticked, and tells picx', async () => {
   expect(await list()).toHaveLength(2)
   await phone.evaluate('window.cancel = false')
 
-  await phone.getByLabel('edit me.jpg').uncheck()
+  await phone.getByLabel('fourth.jpg').uncheck()
   await expect(save).toHaveText('Save 1 item')
   await expect(save).toBeEnabled()
   await save.click()
@@ -103,7 +93,7 @@ test('the page saves what is ticked, and tells picx', async () => {
   expect((await shared())[0]).toEqual([['third.jpg', 'image/jpeg', (await readFile(join(dir, 'third.jpg'))).length]])
   await expect(phone.locator('label.saved')).toHaveCount(1)
 
-  await phone.getByLabel('edit me.jpg').check()
+  await phone.getByLabel('fourth.jpg').check()
   await expect(save).toBeEnabled()
   await save.click()
   await expect.poll(list).toHaveLength(0)
@@ -112,6 +102,19 @@ test('the page saves what is ticked, and tells picx', async () => {
   await expect(save).toBeEnabled()
   expect(errors).toEqual([])
   await phone.close()
+})
+
+test('an edited photo is sent as edited', async () => {
+  await skipWithoutWebGL(win)
+  await photo('edit me.jpg', 120)
+  const find = (): Promise<number | undefined> => win.evaluate(async () => (await window.picx.queryMedia({ sort: 'taken_desc' }, 0, 10)).find((m) => m.name === 'edit me.jpg')?.id)
+  await expect.poll(find, { timeout: 20_000 }).toBeTruthy()
+  const jpeg = await sharp({ create: { width: 30, height: 20, channels: 3, background: '#fff' } }).jpeg().toBuffer()
+  await win.evaluate(async ({ id, params, bytes }) => window.picx.saveEdits(id, params, new Uint8Array(bytes)), { id: (await find())!, params: normalizeEdits({ exposure: 3 }), bytes: [...jpeg] })
+  await expect.poll(list, { timeout: 30_000 }).toHaveLength(1)
+  const sent = Buffer.from(await (await fetch((await list())[0])).arrayBuffer())
+  const red = async (b: Buffer): Promise<number> => (await sharp(b).stats()).channels[0].mean
+  expect(await red(sent)).toBeGreaterThan((await red(await readFile(join(dir, 'edit me.jpg')))) + 50)
 })
 
 test('a new code replaces the old; off means off', async () => {
