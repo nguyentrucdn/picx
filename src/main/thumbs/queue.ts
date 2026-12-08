@@ -20,6 +20,7 @@ export class ThumbQueue extends EventEmitter {
   private queue: number[] = []
   private queued = new Set<number>()
   private active = 0
+  private rendering = new Map<string, Promise<ThumbState>>()
   private waiters: (() => void)[] = []
   private concurrency: number
 
@@ -69,18 +70,23 @@ export class ThumbQueue extends EventEmitter {
   private async process(id: number): Promise<void> {
     const m = getById(this.db, id)
     if (!m || m.thumbState !== 'pending' || m.status !== 'ok') return
-    let state: ThumbState
-    if (existsSync(previewPath(this.userData, m.contentHash)) && existsSync(thumbPath(this.userData, m.contentHash))) {
-      state = 'ready'
-    } else if (m.kind === 'video') {
-      state = await this.opts.renderVideo!(m).catch(() => 'failed' as const)
-    } else {
-      const render = this.opts.render ?? renderThumbAndPreview
-      state = await render(m.path, this.userData, m.contentHash).catch(() => 'failed' as const)
+    // Identical copies share their cache files: only one of them renders, the others wait for it.
+    let job = this.rendering.get(m.contentHash)
+    if (!job) {
+      job = this.render(m).finally(() => this.rendering.delete(m.contentHash))
+      this.rendering.set(m.contentHash, job)
     }
+    const state = await job
     // The file may have changed while rendering; only commit if the row still matches.
     const now = getById(this.db, id)
     if (now && now.contentHash === m.contentHash) setThumbState(this.db, id, state)
     this.emit('item', id, state)
+  }
+
+  private async render(m: StoredMedia): Promise<ThumbState> {
+    if (existsSync(previewPath(this.userData, m.contentHash)) && existsSync(thumbPath(this.userData, m.contentHash))) return 'ready'
+    if (m.kind === 'video') return this.opts.renderVideo!(m).catch(() => 'failed' as const)
+    const render = this.opts.render ?? renderThumbAndPreview
+    return render(m.path, this.userData, m.contentHash).catch(() => 'failed' as const)
   }
 }

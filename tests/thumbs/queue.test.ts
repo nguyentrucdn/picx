@@ -34,6 +34,17 @@ describe('ThumbQueue', () => {
     expect(seen.filter((s) => s === 'ready')).toHaveLength(9)
   })
 
+  test('identical copies are rendered once, not at the same time (Windows refuses, and their shared files are lost)', async () => {
+    const { d, db, ids } = await setup()
+    db.prepare("UPDATE media SET content_hash = 'same11' WHERE id IN (?, ?, ?)").run(ids[0], ids[1], ids[2])
+    const render = vi.fn(renderThumbAndPreview)
+    const q = new ThumbQueue(db, d, { concurrency: 4, render })
+    q.enqueuePending()
+    await q.idle()
+    expect(ids.map((id) => getById(db, id)!.thumbState)).toEqual(Array(9).fill('ready'))
+    expect(render.mock.calls.filter((c) => c[2] === 'same11')).toHaveLength(1)
+  })
+
   test('items whose cache files already exist are not rendered again', async () => {
     const { d, db, ids } = await setup()
     const first = new ThumbQueue(db, d, {})
