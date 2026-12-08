@@ -1,3 +1,5 @@
+import type { Look } from './edits'
+
 export type MediaKind = 'photo' | 'video'
 export type Flag = 'none' | 'pick' | 'reject'
 export type MediaStatus = 'ok' | 'offline' | 'missing'
@@ -254,3 +256,18 @@ export interface QuickInfo {
 
 /** Whether picx opens the computer's photos and videos; null: picx can't tell or change it, only explain how. */
 export type DefaultViewer = { photos: boolean; videos: boolean } | null
+
+/** A look (light, colour and detail) the user saved in the editor. */
+export interface UserPreset {
+  name: string
+  look: Look
+}
+
+/** Part of a video to save as a new one. */
+export interface VideoEdit {
+  startMs: number
+  endMs: number
+  /** Quarter turns clockwise. */
+  turns: number
+  mute: boolean
+}

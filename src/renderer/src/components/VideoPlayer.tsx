@@ -17,6 +17,7 @@ export const VideoPlayer = forwardRef<HTMLVideoElement, { src: string; openElsew
       key={src}
       className="viewer-video"
       src={src}
+      crossOrigin="anonymous" // frames can be saved as photos
       controls
       autoPlay
       onError={() => setFailed(true)}

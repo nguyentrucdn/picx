@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 
+export interface MenuEntry {
+  label: string
+  onClick(): void
+  disabled?: boolean
+}
+
 /** A ⋯ button with more things to do. */
-export function MoreMenu(props: { items: { label: string; onClick(): void; disabled?: boolean }[] }): React.JSX.Element {
+export function MoreMenu(props: { items: MenuEntry[] | (() => MenuEntry[]) }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -19,7 +25,7 @@ export function MoreMenu(props: { items: { label: string; onClick(): void; disab
       </button>
       {open && (
         <div className="menu right">
-          {props.items.map((i) => (
+          {(typeof props.items === 'function' ? props.items() : props.items).map((i) => (
             <button key={i.label} className="menu-item" disabled={i.disabled} onClick={() => (setOpen(false), i.onClick())}>
               {i.label}
             </button>

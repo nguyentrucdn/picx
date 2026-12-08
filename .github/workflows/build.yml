@@ -24,6 +24,7 @@ jobs:
       - run: npm run licenses
       - run: npm run engine:setup
       - run: npm run engine:test
+      - run: npm run phone:build # the Mac helper's own tests need it
       - run: npm test
       - run: npm run build
       - name: e2e (Linux, virtual display)

@@ -8,6 +8,7 @@ import { SettingsView } from './components/SettingsView'
 import { Sidebar } from './components/Sidebar'
 import { UpdateBanner } from './components/UpdateBanner'
 import { Editor } from './editor/Editor'
+import { VideoEditor } from './editor/VideoEditor'
 import { SimilarView } from './components/SimilarView'
 import { TrashLogView } from './components/TrashLogView'
 import { StatusBar } from './components/StatusBar'
@@ -19,6 +20,7 @@ function App(): React.JSX.Element {
   const [folders, reload] = useFolders()
   const view = useApp((s) => s.view)
   const editing = useApp((s) => s.editing)
+  const editingVideo = useApp((s) => s.editingVideo)
   const query = useApp((s) => s.query)
   const thumbSize = useApp((s) => s.thumbSize)
   const setView = useApp((s) => s.setView)
@@ -51,6 +53,7 @@ function App(): React.JSX.Element {
       {content}
       <StatusBar />
       <UpdateBanner />
+      {editingVideo && <VideoEditor key={editingVideo.id} item={editingVideo} />}
       {editing && <Editor key={editing.id} item={editing} />}
     </div>
   )

@@ -21,6 +21,7 @@ import {
 } from './library/groups'
 import { excludeFromPerson, listPeople, mergePeople, namePerson, putBackInPerson, setFindPeople, setPersonHidden } from './library/people'
 import { revertEdits } from './library/edits'
+import { listPresets, savePresets } from './library/presets'
 import type { LibraryService } from './libraryService'
 import { EXPORT_EXT, exportRequest, exportTargetPath, writeExport } from './export'
 import { editStateFor, saveEditsAndDerivatives } from './paths'
@@ -31,6 +32,8 @@ import { listTrashLog, trashMedia, trashSummary } from './trash'
 import { trashItem } from './trashItem'
 import type { ContentSearch } from './contentSearch'
 import type { PhoneService } from './phone/service'
+import { saveFrame } from './video/frame'
+import type { VideoEditor } from './video/edit'
 
 type Handlers = { [K in InvokeMethod]?: (...args: Parameters<PicxInvokeApi[K]>) => ReturnType<PicxInvokeApi[K]> | Awaited<ReturnType<PicxInvokeApi[K]>> }
 
@@ -47,6 +50,8 @@ export interface IpcHooks {
   updates?: UpdateService
   phones?: PhoneService
   search?: ContentSearch
+  video?: VideoEditor
+  onVideoProgress?(done: number): void
 }
 
 export function registerIpc(svc: LibraryService, analysis: AnalysisService, extra: Handlers = {}, hooks: IpcHooks = {}): void {
@@ -228,6 +233,23 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
       svc.changed()
       return version
     },
+    canEditVideo: () => hooks.video?.available ?? false,
+    saveVideo: async (id, e) => {
+      if (!hooks.video) throw new Error(USER_ERRORS.notFound)
+      const path = await hooks.video.save(pathOf(id), e, (p) => hooks.onVideoProgress?.(p))
+      if (path) exported.add(path)
+      return path ? { path } : null
+    },
+    cancelVideo: () => hooks.video?.cancel(),
+    saveFrame: async (id, png, atMs) => {
+      const m = getById(db, id)
+      if (!m) throw new Error(USER_ERRORS.notFound)
+      const path = await saveFrame(m.path, Buffer.from(png.buffer, png.byteOffset, png.byteLength), m.takenAt, atMs)
+      exported.add(path)
+      return { path }
+    },
+    listPresets: () => listPresets(db),
+    savePresets: (list) => savePresets(db, list),
     chooseExportFolder: async () => {
       const win = BrowserWindow.getFocusedWindow()
       const opts = { properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] }

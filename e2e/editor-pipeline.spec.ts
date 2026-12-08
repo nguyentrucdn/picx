@@ -79,3 +79,57 @@ test('a render on a lost context is refused instead of encoding a blank image', 
   const msg = await page.evaluate(() => (window as unknown as { picxRenderAfterLoss: () => Promise<string> }).picxRenderAfterLoss())
   expect(msg).toMatch(/graphics/i)
 })
+
+/** An 8×8 picture: left half `a`, right half `b`, plus optional speckles. */
+const halves = (a: number, b: number, speckle = 0): number[] =>
+  Array.from({ length: 64 }, (_, i) => {
+    const v = (i % 8 < 4 ? a : b) + (speckle ? ((i * 7) % 3 - 1) * speckle : 0)
+    return [v, v, v, 255]
+  }).flat()
+const row = (out: number[], y = 4): number[] => Array.from({ length: 8 }, (_, x) => out[(y * 8 + x) * 4])
+const spread = (v: number[]): number => Math.max(...v) - Math.min(...v)
+
+test('whites and blacks move the ends of the range, not past them', async () => {
+  const at = async (p: Partial<EditParams>): Promise<number[]> => row(await run(p, 8, 8, halves(20, 235), 8, 8))
+  const base = await at({})
+  expect((await at({ whites: 100 }))[7]).toBeGreaterThan(base[7])
+  expect((await at({ whites: -100 }))[7]).toBeLessThan(base[7])
+  expect((await at({ blacks: 100 }))[0]).toBeGreaterThan(base[0])
+  expect((await at({ blacks: -100 }))[0]).toBeLessThan(base[0])
+})
+
+test('sharpness steepens an edge and leaves flat areas alone', async () => {
+  const out = row(await run({ sharpness: 100 }, 8, 8, halves(100, 150), 8, 8))
+  expect(out[4] - out[3]).toBeGreaterThan(60)
+  expect(Math.abs(out[0] - 100)).toBeLessThanOrEqual(1)
+})
+
+test('noise reduction smooths speckles but keeps edges', async () => {
+  const img = halves(80, 180, 8)
+  const before = row(img)
+  const out = row(await run({ noise: 100 }, 8, 8, img, 8, 8))
+  expect(spread(out.slice(0, 4))).toBeLessThan(spread(before.slice(0, 4)) * 0.6)
+  expect(out[5] - out[2]).toBeGreaterThan(75)
+})
+
+test('clarity raises or lowers local contrast', async () => {
+  const diff = async (clarity: number): Promise<number> => {
+    // big enough for the blurred surroundings to differ from the edge itself
+    const n = 64
+    const img = Array.from({ length: n * n }, (_, i) => (i % n < n / 2 ? [110, 110, 110, 255] : [140, 140, 140, 255])).flat()
+    const out = await run({ clarity }, n, n, img, n, n)
+    return out[(n * 32 + 32) * 4] - out[(n * 32 + 31) * 4]
+  }
+  const base = await diff(0)
+  expect(await diff(100)).toBeGreaterThan(base)
+  expect(await diff(-100)).toBeLessThan(base)
+})
+
+test('the vignette darkens or lightens the corners only', async () => {
+  const flat = halves(128, 128)
+  for (const [v, sign] of [[-100, -1], [100, 1]] as const) {
+    const out = await run({ vignette: v }, 8, 8, flat, 8, 8)
+    expect((out[0] - 128) * sign).toBeGreaterThan(40)
+    expect(Math.abs(out[(3 * 8 + 3) * 4] - 128)).toBeLessThanOrEqual(1)
+  }
+})

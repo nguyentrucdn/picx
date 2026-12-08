@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  DEFAULT_EDITS, PRESETS, PRESET_LABELS, normalizeEdits, outputSize, type Adjustment, type CropRect, type EditParams
+  DEFAULT_EDITS, PRESETS, PRESET_LABELS, lookOf, normalizeEdits, outputSize, sameLook, turnEdits, withLook, type Adjustment, type CropRect, type EditParams
 } from '@shared/edits'
 import type { MediaItem } from '@shared/types'
 import { Confirm } from '../components/Confirm'
+import { useNote } from '../lib/useNote'
 import { useApp } from '../store'
+import { autoLookOf } from './auto'
+import { copiedLook, copyLook } from './batch'
 import { CropOverlay } from './CropOverlay'
 import { fitAspect } from './cropMath'
 import { ExportDialog } from './ExportDialog'
+import { Histogram } from './Histogram'
 import { EditHistory } from './history'
+import { MyPresets } from './MyPresets'
+import { drawMarks, withMarks } from './marks'
 import { EditRenderer } from './renderer'
 import { Slider } from './Slider'
+import { ToolOverlay, ToolPanel, type ToolState } from './tools'
 
 const PREVIEW_MAX = 4096
 const SAVE_PREVIEW_MAX = 2048
@@ -19,13 +26,19 @@ const ASPECTS: { label: string; value: number | 'original' | null }[] = [
   { label: 'Original', value: 'original' },
   { label: '1:1', value: 1 },
   { label: '4:3', value: 4 / 3 },
-  { label: '16:9', value: 16 / 9 }
+  { label: '3:4', value: 3 / 4 },
+  { label: '3:2', value: 3 / 2 },
+  { label: '2:3', value: 2 / 3 },
+  { label: '16:9', value: 16 / 9 },
+  { label: '9:16', value: 9 / 16 }
 ]
 const LIGHT: [Adjustment, string][] = [
   ['exposure', 'Exposure'],
   ['contrast', 'Contrast'],
   ['highlights', 'Highlights'],
-  ['shadows', 'Shadows']
+  ['shadows', 'Shadows'],
+  ['whites', 'Whites'],
+  ['blacks', 'Blacks']
 ]
 const COLOR: [Adjustment, string][] = [
   ['temperature', 'Temperature'],
@@ -33,7 +46,12 @@ const COLOR: [Adjustment, string][] = [
   ['vibrance', 'Vibrance'],
   ['saturation', 'Saturation']
 ]
-const ADJUSTMENTS: Adjustment[] = ['exposure', 'contrast', 'highlights', 'shadows', 'temperature', 'tint', 'vibrance', 'saturation']
+const DETAIL: [Adjustment, string][] = [
+  ['clarity', 'Clarity'],
+  ['sharpness', 'Sharpness'],
+  ['noise', 'Noise reduction'],
+  ['vignette', 'Vignette']
+]
 
 /** Load a picx:// image as an ImageBitmap no larger than `max` on its long side (CORS-clean for WebGL). */
 export async function loadBitmap(src: string, max: number): Promise<ImageBitmap> {
@@ -62,7 +80,7 @@ export async function renderToJpeg(source: ImageBitmap, p: EditParams, maxSide: 
     const h = Math.max(1, Math.round(out.h * s))
     r.render(p, w, h)
     r.verifyOutput(w, h)
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality })
+    const blob = await withMarks(canvas, p, source.width, source.height).convertToBlob({ type: 'image/jpeg', quality })
     return new Uint8Array(await blob.arrayBuffer())
   } finally {
     r.dispose()
@@ -85,8 +103,11 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
   const [canvasKey, setCanvasKey] = useState(0)
   const [before, setBefore] = useState(false)
   const [crop, setCrop] = useState<{ rect: CropRect; aspect: number | 'original' | null } | null>(null)
+  const [tools, setTools] = useState<ToolState>({ tool: null, size: 0.02, color: '#ff3b30' })
+  const marksCanvas = useRef<HTMLCanvasElement>(null)
   const [saving, setSaving] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [note, showNote] = useNote()
   const [exporting, setExporting] = useState(false)
   const [box, setBox] = useState({ w: 800, h: 600 })
 
@@ -182,23 +203,43 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
     const r = renderer.current
     if (!r || !src || lost) return
     const dpr = window.devicePixelRatio || 1
-    r.render(shown, Math.round(cssW * dpr), Math.round(cssH * dpr))
+    const [w, h] = [Math.round(cssW * dpr), Math.round(cssH * dpr)]
+    r.render(shown, w, h)
+    const m = marksCanvas.current
+    const ctx = m?.getContext('2d')
+    if (m && ctx && canvas.current) {
+      m.width = w // also clears it
+      m.height = h
+      drawMarks(ctx, canvas.current, shown, src.width, src.height, w, h)
+    }
   })
 
   const setAdjust = (k: Adjustment, v: number): void => apply({ ...params, [k]: v, preset: null }, k)
   const choosePreset = (id: string): void => {
-    const cleared = Object.fromEntries(ADJUSTMENTS.map((k) => [k, 0]))
-    apply({ ...params, ...cleared, ...PRESETS[id], preset: id })
+    apply(withLook(params, PRESETS[id], id))
   }
-  const rotate = (d: 1 | -1): void => apply({ ...params, rotate90: ((params.rotate90 + d + 4) % 4) as 0 | 1 | 2 | 3, crop: null })
+  const auto = (): void => {
+    if (!source.current) return
+    const next = withLook(params, autoLookOf(source.current))
+    if (sameLook(lookOf(next), lookOf(params))) showNote('Nothing to fix')
+    else apply(next)
+  }
+  const rotate = (d: 1 | -1): void => {
+    const { perspH, perspV } = turnEdits(params, d)
+    apply({ ...params, rotate90: ((params.rotate90 + d + 4) % 4) as 0 | 1 | 2 | 3, crop: null, perspH, perspV })
+  }
   const flip = (axis: 'H' | 'V'): void => {
     const c = params.crop
     const mirrored = c && (axis === 'H' ? { ...c, x: 1 - c.x - c.w } : { ...c, y: 1 - c.y - c.h })
-    apply({ ...params, [`flip${axis}`]: !params[`flip${axis}`], crop: mirrored })
+    const persp = axis === 'H' ? { perspH: params.perspH ? -params.perspH : 0 } : { perspV: params.perspV ? -params.perspV : 0 }
+    apply({ ...params, [`flip${axis}`]: !params[`flip${axis}`], crop: mirrored, ...persp })
   }
   const frameAspect = src ? outputSize(src.width, src.height, { ...params, crop: null }).w / outputSize(src.width, src.height, { ...params, crop: null }).h : 1
   const cropAspect = crop?.aspect === 'original' ? frameAspect : (crop?.aspect ?? null)
-  const startCrop = (): void => setCrop({ rect: params.crop ?? { x: 0, y: 0, w: 1, h: 1 }, aspect: null })
+  const startCrop = (): void => {
+    setTools({ ...tools, tool: null })
+    setCrop({ rect: params.crop ?? { x: 0, y: 0, w: 1, h: 1 }, aspect: null })
+  }
   const applyCrop = (): void => {
     if (!crop) return
     const r = crop.rect
@@ -230,7 +271,7 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
       else if (mod && e.key.toLowerCase() === 'z') e.shiftKey ? redo() : undo()
       else if (e.key.toLowerCase() === 'c' && !mod) crop ? applyCrop() : startCrop()
       else if (e.key === 'Enter' && crop) applyCrop()
-      else if (e.key === 'Escape') crop ? setCrop(null) : requestClose()
+      else if (e.key === 'Escape') crop ? setCrop(null) : tools.tool ? setTools({ ...tools, tool: null }) : requestClose()
       else return
       e.preventDefault()
       e.stopPropagation()
@@ -285,6 +326,19 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
           ) : (
             <div className="canvas-wrap" style={{ width: cssW, height: cssH }}>
               <canvas key={canvasKey} ref={canvas} style={{ width: cssW, height: cssH }} data-testid="editor-canvas" />
+              <canvas ref={marksCanvas} className="marks-canvas" style={{ width: cssW, height: cssH }} />
+              {tools.tool && src && !crop && !before && (
+                <ToolOverlay
+                  state={{ ...tools, tool: tools.tool }}
+                  params={params}
+                  source={src}
+                  width={cssW}
+                  height={cssH}
+                  unit={(cssW / out.w) * Math.max(src.width, src.height)}
+                  onChange={apply}
+                  onCommit={commit}
+                />
+              )}
               {crop && !before && (
                 <CropOverlay
                   rect={crop.rect}
@@ -294,6 +348,11 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
                 />
               )}
               {before && <span className="before-tag">Before</span>}
+              {note && (
+                <div className="viewer-note" role="status">
+                  {note}
+                </div>
+              )}
               {lost && (
                 <button className="lost-overlay" onClick={() => setCanvasKey((k) => k + 1)}>
                   Preview paused — click to restore
@@ -303,6 +362,32 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
           )}
         </div>
         <aside className="editor-panel">
+          <Histogram canvas={canvas} version={`${JSON.stringify(shown)}${cssW}x${cssH}${src?.width}`} />
+          <section>
+            <div className="presets">
+              <button onClick={auto} disabled={!src} title="Fix light and colour automatically">
+                ✨ Auto
+              </button>
+              <button
+                onClick={() => {
+                  copyLook(lookOf(params))
+                  showNote('Edits copied')
+                }}
+                title="Copy light, colour and detail, to paste on other photos"
+              >
+                Copy edits
+              </button>
+              <button
+                onClick={() => {
+                  const look = copiedLook()
+                  if (look) apply(withLook(params, look))
+                  else showNote('No edits copied yet')
+                }}
+              >
+                Paste edits
+              </button>
+            </div>
+          </section>
           <section>
             <h4>Presets</h4>
             <div className="presets">
@@ -312,6 +397,7 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
                 </button>
               ))}
             </div>
+            <MyPresets look={lookOf(params)} onChoose={(look) => apply(withLook(params, look))} />
           </section>
           <section>
             <h4>Light</h4>
@@ -322,6 +408,12 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
           <section>
             <h4>Colour</h4>
             {COLOR.map(([k, label]) => (
+              <Slider key={k} name={k} label={label} value={params[k]} onChange={(v) => setAdjust(k, v)} onCommit={commit} />
+            ))}
+          </section>
+          <section>
+            <h4>Detail</h4>
+            {DETAIL.map(([k, label]) => (
               <Slider key={k} name={k} label={label} value={params[k]} onChange={(v) => setAdjust(k, v)} onCommit={commit} />
             ))}
           </section>
@@ -358,7 +450,18 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
               </div>
             )}
             <Slider name="straighten" label="Straighten" value={params.straighten} step={0.1} onChange={(v) => apply({ ...params, straighten: v }, 'straighten')} onCommit={commit} />
+            <Slider name="perspV" label="Lean forward / back" value={params.perspV} onChange={(v) => apply({ ...params, perspV: v }, 'perspV')} onCommit={commit} />
+            <Slider name="perspH" label="Turn left / right" value={params.perspH} onChange={(v) => apply({ ...params, perspH: v }, 'perspH')} onCommit={commit} />
           </section>
+          <ToolPanel
+            state={tools}
+            params={params}
+            onState={(s) => {
+              if (s.tool) setCrop(null)
+              setTools(s)
+            }}
+            onChange={(p) => apply(p)}
+          />
         </aside>
       </div>
       {confirmClose && (

@@ -3,6 +3,7 @@ import { mirrorEdits, normalizeEdits, turnEdits, type EditParams } from '@shared
 import { BROWSER_PHOTO_EXT, extOf } from '@shared/formats'
 import type { Flag, MediaItem, MediaQuery } from '@shared/types'
 import { renderFullRes } from '../editor/exportImage'
+import { frameOf } from '../editor/frame'
 import { applyQuickEdit } from '../editor/quickEdit'
 import { reportActivity } from '../lib/analysis'
 import { usePreload } from '../lib/preload'
@@ -15,7 +16,7 @@ import { currentPlatform, FILE_MANAGER } from '../lib/fileManager'
 import { isPrintKey, printPicture } from '../lib/print'
 import { FolderStrip, librarySource } from './FolderStrip'
 import { LivePhoto } from './LivePhoto'
-import { MoreMenu } from './MoreMenu'
+import { EditActions } from './EditActions'
 import { InfoPanel } from './InfoPanel'
 import { TrashDialog } from './TrashDialog'
 import { VideoPlayer } from './VideoPlayer'
@@ -357,6 +358,24 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
     setPlaying(false)
     setTrashing(m)
   }, [])
+  const [videoTools, setVideoTools] = useState(false)
+  useEffect(() => void window.picx.canEditVideo().then(setVideoTools), [])
+  const editVideo = useCallback((m: MediaItem) => {
+    setPlaying(false)
+    video.current?.pause()
+    useApp.setState({ editingVideo: m })
+  }, [])
+  const grabFrame = async (m: MediaItem): Promise<void> => {
+    const v = video.current
+    if (!v?.videoWidth) return
+    try {
+      const at = v.currentTime * 1000
+      const r = await window.picx.saveFrame(m.id, await frameOf(v), at)
+      showNote(`Saved ${r.path.split(/[\\/]/).pop()}`)
+    } catch (e) {
+      setError(`The frame couldn’t be saved. ${errorText(e)}`)
+    }
+  }
   const edit = useCallback(
     (m: MediaItem) => {
       setPlaying(false)
@@ -384,7 +403,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || useApp.getState().editing) return
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || useApp.getState().editing || useApp.getState().editingVideo) return
       if (document.querySelector('dialog[open]')) return // the dialog handles its own keys
       if (isCopyKey(e)) {
         e.preventDefault()
@@ -408,6 +427,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
       else if (k === 'u') flag('none')
       else if (k === 'i') setInfo((v) => !v)
       else if (k === 'e' && current && canEdit(current)) edit(current)
+      else if (k === 'e' && current?.kind === 'video' && videoTools) editVideo(current)
       else if (k === 'r' && current && current.groupSize > 1) useApp.getState().reviewGroupOf(current)
       else if (k === 'g' && current) void useApp.getState().showFolderOf(current.id)
       else if (k === 's') updateStrip({ collapsed: !strip.collapsed })
@@ -428,7 +448,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [copy, print, live, toggleLive, close, go, rate, flag, item, current, edit, askTrash, playing, strip.collapsed, updateStrip, toggleFullscreen, zoomAt, view.scale, toggleActual, quickEdit])
+  }, [videoTools, editVideo, copy, print, live, toggleLive, close, go, rate, flag, item, current, edit, askTrash, playing, strip.collapsed, updateStrip, toggleFullscreen, zoomAt, view.scale, toggleActual, quickEdit])
 
   const onWheel = (e: React.WheelEvent): void => {
     if (item?.kind !== 'photo') return
@@ -538,11 +558,19 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
             Edit
           </button>
         )}
+        {item.kind === 'video' && videoTools && (
+          <button className="ghost" disabled={!current} onClick={() => current && editVideo(current)} title="Trim, rotate or mute (E)" data-testid="edit-video">
+            Edit
+          </button>
+        )}
         <button className={`ghost ${info ? 'active' : ''}`} onClick={() => setInfo((v) => !v)} title="Info (I)">
           ⓘ
         </button>
-        <MoreMenu
-          items={[
+        <EditActions
+          ids={current ? [current.id] : []}
+          note={showNote}
+          extra={[
+            ...(item.kind === 'video' ? [{ label: 'Save this frame as a photo', disabled: !current, onClick: () => current && void grabFrame(current) }] : []),
             { label: 'Print…', disabled: !current || !editable, onClick: () => void print() },
             ...(currentPlatform() === 'darwin' ? [{ label: 'Share…', disabled: !current, onClick: () => current && void share(current) }] : [])
           ]}

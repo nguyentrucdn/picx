@@ -1,4 +1,5 @@
 import { outputSize, type EditParams } from '@shared/edits'
+import { withMarks } from './marks'
 import { EditRenderer } from './renderer'
 
 export interface FullResRender {
@@ -57,7 +58,7 @@ export async function renderFullRes(
     } finally {
       bitmap.close()
     }
-    const blob = await canvas.convertToBlob({ type: 'image/png' })
+    const blob = await withMarks(canvas, params, sw, sh).convertToBlob({ type: 'image/png' })
     return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height, downscaled: capped < wanted - 1e-9, limit }
   } finally {
     r.dispose()

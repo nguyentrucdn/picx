@@ -373,3 +373,33 @@ label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13
   .viewer:not(.quick) .viewer-bar { gap: 2px; }
   .viewer:not(.quick) .viewer-bar > button, .viewer:not(.quick) .viewer-tools button { padding-left: 7px; padding-right: 7px; }
 }
+
+/* editor: histogram, own presets */
+.histogram { display: block; width: 100%; height: 64px; margin-bottom: 12px; background: #111214; border-radius: 6px; }
+.my-preset { display: inline-flex; align-items: center; }
+.my-presets input { width: 140px; }
+.app-note { position: fixed; bottom: 48px; z-index: 40; }
+
+/* video editor */
+.video-editor .stage { cursor: pointer; min-height: 0; }
+.video-editor .stage video { max-width: 100%; max-height: 100%; }
+.video-editor .stage video.sideways { max-width: 100cqh; max-height: 100cqw; flex-shrink: 0; }
+.video-saved { background: #17301f; color: #b6e6c4; padding: 6px 12px; font-size: 13px; }
+.trim { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: var(--bg-2); border-top: 1px solid #1f2024; }
+.trim-time { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-2); }
+.trim-track { position: relative; flex: 1; height: 34px; background: #111214; border-radius: 6px; cursor: pointer; touch-action: none; }
+.trim-kept { position: absolute; top: 0; bottom: 0; background: rgba(91, 140, 255, 0.28); border: 2px solid var(--accent); border-radius: 6px; }
+.trim-now { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+.trim-handle { position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px; background: var(--accent); border-radius: 4px; cursor: ew-resize; }
+
+/* retouch and markup */
+.marks-canvas { position: absolute; inset: 0; pointer-events: none; }
+.tool-overlay { position: absolute; inset: 0; cursor: crosshair; touch-action: none; overflow: hidden; }
+.tool-overlay.round { cursor: none; }
+.tool-overlay svg { position: absolute; inset: 0; pointer-events: none; }
+.brush-ring { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); border-radius: 50%; pointer-events: none; }
+.text-mark { position: absolute; background: rgba(0, 0, 0, 0.25); border: 1px dashed #fff; padding: 0 2px; font-weight: 600; min-width: 120px; }
+.tool-hint { margin: 6px 0; font-size: 12px; }
+.swatches { display: flex; gap: 6px; margin-bottom: 8px; }
+.swatches button { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid #3a3b40; }
+.swatches button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }

@@ -1,15 +1,30 @@
 import { geometryMatrix, type EditParams } from '@shared/edits'
+import { brushMask } from './marks'
+import { retouched } from './retouch'
 import { FRAGMENT, VERTEX } from './shaders'
 
 type Canvas = HTMLCanvasElement | OffscreenCanvas
 
-const UNIFORMS = ['u_src', 'u_geom', 'u_exposure', 'u_contrast', 'u_highlights', 'u_shadows', 'u_temp', 'u_tint', 'u_vibrance', 'u_saturation'] as const
+const UNIFORMS = ['u_src', 'u_geom', 'u_exposure', 'u_contrast', 'u_highlights', 'u_shadows', 'u_temp', 'u_tint', 'u_vibrance', 'u_saturation',
+  'u_whites', 'u_blacks', 'u_clarity', 'u_sharpness', 'u_noise', 'u_vignette', 'u_low', 'u_step', 'u_mask'] as const
+
+/** Detail effects work on a photo as if its long side were this, so previews and exports look alike. */
+const DETAIL_SIDE = 2400
+/** Long side of the blurred copy that clarity compares with. */
+const LOW_SIDE = 256
+
+const NONE = '[]'
 
 /** One WebGL2 pipeline for both the live preview and the full-resolution export. */
 export class EditRenderer {
   private gl: WebGL2RenderingContext
   private program!: WebGLProgram
   private texture: WebGLTexture | null = null
+  private low: WebGLTexture | null = null
+  private mask: WebGLTexture | null = null
+  /** The retouching in `texture` and the strokes in `mask`. */
+  private retouchKey = NONE
+  private maskKey = NONE
   private loc = {} as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
   private source: TexImageSource | null = null
   private srcW = 0
@@ -75,11 +90,30 @@ export class EditRenderer {
     this.upload(src, width, height)
   }
 
-  private upload(src: TexImageSource, _w: number, _h: number): void {
+  private upload(src: TexImageSource, w: number, h: number): void {
+    this.retouchKey = NONE
+    this.maskKey = ''
+    this.gl.activeTexture(this.gl.TEXTURE0)
+    if (this.texture) this.gl.deleteTexture(this.texture)
+    this.texture = this.makeTexture(src)
+    const s = Math.min(1, LOW_SIDE / Math.max(w, h))
+    const small = new OffscreenCanvas(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)))
+    const ctx = small.getContext('2d', { alpha: false })!
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(src as CanvasImageSource, 0, 0, small.width, small.height)
+    const soft = new OffscreenCanvas(small.width, small.height)
+    const sctx = soft.getContext('2d', { alpha: false })!
+    sctx.drawImage(small, 0, 0) // under the blur, so it doesn't fade to black at the borders
+    sctx.filter = `blur(${Math.max(small.width, small.height) / 64}px)`
+    sctx.drawImage(small, 0, 0)
+    if (this.low) this.gl.deleteTexture(this.low)
+    this.low = this.makeTexture(soft)
+  }
+
+  private makeTexture(src: TexImageSource): WebGLTexture {
     const gl = this.gl
-    if (this.texture) gl.deleteTexture(this.texture)
-    this.texture = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, this.texture)
+    const texture = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, texture)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
@@ -87,11 +121,32 @@ export class EditRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    return texture
+  }
+
+  /** Bring the retouched photo and the brush mask up to date with these edits. */
+  private prepare(p: EditParams): void {
+    const gl = this.gl
+    const retouch = p.spots.length || p.eyes.length ? JSON.stringify([p.spots, p.eyes]) : NONE
+    if (retouch !== this.retouchKey && this.source) {
+      this.retouchKey = retouch
+      gl.activeTexture(gl.TEXTURE0)
+      if (this.texture) gl.deleteTexture(this.texture)
+      this.texture = this.makeTexture(retouch === NONE ? this.source : retouched(this.source as CanvasImageSource, this.srcW, this.srcH, p.spots, p.eyes))
+    }
+    const strokes = p.strokes.length ? JSON.stringify(p.strokes) : NONE
+    if (strokes !== this.maskKey) {
+      this.maskKey = strokes
+      gl.activeTexture(gl.TEXTURE2)
+      if (this.mask) gl.deleteTexture(this.mask)
+      this.mask = this.makeTexture(p.strokes.length ? brushMask(p.strokes, this.srcW, this.srcH) : new ImageData(1, 1))
+    }
   }
 
   /** Draw the edited image at outW × outH (the canvas is resized to match). */
   render(p: EditParams, outW: number, outH: number): void {
     if (this.lost || !this.texture) return
+    this.prepare(p)
     const gl = this.gl
     if (this.canvas.width !== outW) this.canvas.width = outW
     if (this.canvas.height !== outH) this.canvas.height = outH
@@ -100,6 +155,14 @@ export class EditRenderer {
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.texture)
     gl.uniform1i(this.loc.u_src, 0)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, this.low)
+    gl.uniform1i(this.loc.u_low, 1)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.mask)
+    gl.uniform1i(this.loc.u_mask, 2)
+    const step = Math.max(1, Math.max(this.srcW, this.srcH) / DETAIL_SIDE)
+    gl.uniform2f(this.loc.u_step, step / this.srcW, step / this.srcH)
     gl.uniformMatrix3fv(this.loc.u_geom, false, geometryMatrix(this.srcW, this.srcH, p))
     gl.uniform1f(this.loc.u_exposure, p.exposure)
     gl.uniform1f(this.loc.u_contrast, p.contrast / 100)
@@ -109,6 +172,12 @@ export class EditRenderer {
     gl.uniform1f(this.loc.u_tint, p.tint / 100)
     gl.uniform1f(this.loc.u_vibrance, p.vibrance / 100)
     gl.uniform1f(this.loc.u_saturation, p.saturation / 100)
+    gl.uniform1f(this.loc.u_whites, p.whites / 100)
+    gl.uniform1f(this.loc.u_blacks, p.blacks / 100)
+    gl.uniform1f(this.loc.u_clarity, p.clarity / 100)
+    gl.uniform1f(this.loc.u_sharpness, p.sharpness / 100)
+    gl.uniform1f(this.loc.u_noise, p.noise / 100)
+    gl.uniform1f(this.loc.u_vignette, p.vignette / 100)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
@@ -139,6 +208,8 @@ export class EditRenderer {
 
   dispose(): void {
     if (this.texture) this.gl.deleteTexture(this.texture)
+    if (this.low) this.gl.deleteTexture(this.low)
+    if (this.mask) this.gl.deleteTexture(this.mask)
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

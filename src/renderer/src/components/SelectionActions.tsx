@@ -3,6 +3,8 @@ import type { MediaItem } from '@shared/types'
 import { useGroupsVersion } from '../lib/analysis'
 import { useLibraryData } from '../lib/hooks'
 import { errorText, useApp } from '../store'
+import { useNote } from '../lib/useNote'
+import { EditActions } from './EditActions'
 import { TrashDialog } from './TrashDialog'
 
 /** Actions on the current selection: album membership (trash is added alongside). */
@@ -22,6 +24,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const [albums] = useLibraryData(() => window.picx.listAlbums(), [], [])
   const ref = useRef<HTMLDivElement>(null)
   const [trashing, setTrashing] = useState<number[] | null>(null)
+  const [note, showNote] = useNote()
   // The single selected photo, when it is in a group of similar photos.
   const single = selection.size === 1 ? [...selection][0] : null
   const groupsVersion = useGroupsVersion()
@@ -161,12 +164,21 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
           onClick={async () => {
             const m = await window.picx.getMedia(ids[0])
             if (m && m.kind === 'photo' && m.thumbState === 'ready') openEditor(m)
+            else if (m?.kind === 'video') {
+              if (await window.picx.canEditVideo()) useApp.setState({ editingVideo: m })
+              else showNote('Videos can only be edited on a Mac.')
+            }
           }}
         >
           Edit
         </button>
       )}
-      <button onClick={() => window.picx.analyze({ kind: 'ids', ids }, 'full')}>Analyse selection</button>
+      <EditActions ids={ids} note={showNote} extra={[{ label: 'Analyse selection', onClick: () => void window.picx.analyze({ kind: 'ids', ids }, 'full') }]} />
+      {note && (
+        <div className="viewer-note app-note" role="status">
+          {note}
+        </div>
+      )}
       <button className="danger" onClick={() => setTrashing(ids)} title="Move to trash (Delete)">
         Move to trash
       </button>

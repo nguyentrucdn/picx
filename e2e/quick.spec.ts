@@ -49,6 +49,13 @@ const count = (table: string): number => {
   }
 }
 
+/** Add the library folder and wait for its three photos ("Up to date" also shows before the scan starts). */
+const addLibrary = async (w: Page): Promise<void> => {
+  await w.evaluate((p) => window.picx.addFolderPath(p), lib)
+  await expect.poll(() => w.evaluate(() => window.picx.queryMedia({ sort: 'taken_asc' }, 0, 9).then((l) => l.filter((m) => m.thumbState === 'ready').length)), { timeout: 30_000 }).toBe(3)
+  await expect(w.getByTestId('status')).toHaveText(/Up to date/, { timeout: 30_000 })
+}
+
 test.beforeEach(async () => {
   ud = await dir('ud')
   out = await dir('out')
@@ -104,8 +111,7 @@ test('another photo reuses the window; several at once show just those; Open pic
 
 test('a library photo opens in the normal viewer, also when another is already open there', async () => {
   let w = await launch()
-  await w.evaluate((p) => window.picx.addFolderPath(p), lib)
-  await expect(w.getByTestId('status')).toHaveText(/Up to date/, { timeout: 30_000 })
+  await addLibrary(w)
   await openFile(join(lib, 'trip', 'b.jpg'))
   await expect(w.getByTestId('viewer')).toBeVisible()
   await expect(name(w)).toHaveText('b.jpg')
@@ -274,8 +280,7 @@ test('the photos on either side are ready before they are shown', async () => {
 
 test('the main viewer copies photos, edited ones as edited', async () => {
   const w = await launch()
-  await w.evaluate((p) => window.picx.addFolderPath(p), lib)
-  await expect(w.getByTestId('status')).toHaveText(/Up to date/, { timeout: 30_000 })
+  await addLibrary(w)
   await openFile(join(lib, 'trip', 'a.jpg'))
   await expect(name(w)).toHaveText('a.jpg')
   await loaded(w)
@@ -346,8 +351,7 @@ test('a Live Photo plays, here and in the library; one that can’t says so', as
   await expect(w.getByText('LIVE')).toHaveCount(0)
   await app.close()
   w = await launch()
-  await w.evaluate((p) => window.picx.addFolderPath(p), lib)
-  await expect(w.getByTestId('status')).toHaveText(/Up to date/, { timeout: 30_000 })
+  await addLibrary(w)
   await openFile(join(lib, 'trip', 'b.jpg'))
   await loaded(w)
   await plays()
@@ -382,8 +386,7 @@ test('the main viewer’s More menu prints and shares, edits included', async ()
   test.skip(!!process.env.PICX_E2E_NO_GPU, 'no WebGL here')
   const w = await launch()
   await w.setViewportSize({ width: 1024, height: 760 })
-  await w.evaluate((p) => window.picx.addFolderPath(p), lib)
-  await expect(w.getByTestId('status')).toHaveText(/Up to date/, { timeout: 30_000 })
+  await addLibrary(w)
   await openFile(join(lib, 'trip', 'a.jpg'))
   await loaded(w)
   await w.keyboard.press(']')

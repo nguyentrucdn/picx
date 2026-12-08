@@ -5,7 +5,7 @@ import { basename, dirname, join, parse, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
-import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, USER_ERRORS } from '@shared/api'
+import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
 import { AnalysisService } from './analysis'
 import { copyPicture } from './clipboard'
 import { copyPng, printJpeg } from './copyImage'
@@ -28,6 +28,7 @@ import { makeFullRes } from './thumbs/render'
 import { makeQuickTemp, removeQuickTemp } from './quickTemp'
 import { findUp } from './util/projectRoot'
 import { canSelfUpdate, UpdateService } from './updates'
+import { VideoEditor } from './video/edit'
 import { createVideoProber } from './video/probe'
 import { resolveHelperCommand } from './phone/helper'
 import { PhoneService } from './phone/service'
@@ -269,6 +270,9 @@ app.whenReady().then(async () => {
   const temp = quickTmp
   /** What the user was asked about deleting, by token: exactly that is deleted. */
   const toTrash = new Map<string, { path: string; linked: string[] }>()
+  // the real helper only: tests may put a stand-in script in its place
+  const videoEditor = new VideoEditor(helper && !helper.args.length ? helper.command : null)
+  app.on('before-quit', () => videoEditor.cancel())
   const helperPath = helper && app.isPackaged ? helper.command : null
   registerIpc(
     service,
@@ -328,7 +332,7 @@ app.whenReady().then(async () => {
       openLibrary: () => openLibrary?.(),
       defaultViewer: (set) => defaultViewer(helperPath, set)
     },
-    { updates, canSelfUpdate: () => selfUpdate, phones, search: new ContentSearch(db, engine) }
+    { updates, canSelfUpdate: () => selfUpdate, phones, search: new ContentSearch(db, engine), video: videoEditor, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
   )
   if (received.length) openFiles([...new Set(received.splice(0))])
   else openLibrary()

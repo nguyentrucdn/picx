@@ -9,5 +9,9 @@ export const makeQuickTemp = (temp: string): string => mkdtempSync(join(temp, PR
 /** Remove a makeQuickTemp folder; anything else is refused. */
 export function removeQuickTemp(dir: string, temp: string): void {
   if (!basename(dir).startsWith(PREFIX) || resolve(dirname(dir)) !== resolve(temp)) throw new Error(`not a picx temporary folder: ${dir}`)
-  rmSync(dir, { recursive: true, force: true })
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 })
+  } catch {
+    // Windows: something in it is still open. Never stop picx from quitting; the system clears its temporary folder.
+  }
 }

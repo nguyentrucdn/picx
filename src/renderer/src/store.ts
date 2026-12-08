@@ -24,6 +24,8 @@ export interface AppState {
   /** The most recent save from the editor, so frozen lists (viewer) can show it at once. */
   lastEdit: { id: number; version: number } | null
   openEditor(item: MediaItem): void
+  /** Video open in the video editor. */
+  editingVideo: MediaItem | null
   closeEditor(saved?: { id: number; version: number }): void
   setView(view: View): void
   /** Phone shown on the phone screen. */
@@ -80,6 +82,7 @@ export const useApp = create<AppState>((set) => ({
   openGroupId: null,
   similarAll: false,
   editing: null,
+  editingVideo: null,
   openEditor: (item) => set({ editing: item }),
   lastEdit: null,
   closeEditor: (saved) => set(saved ? { editing: null, lastEdit: saved } : { editing: null }),

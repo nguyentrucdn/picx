@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { pathToFileURL } from 'url'
 import type { Db } from './db/db'
 import { faceCrop } from './faceCrop'
+import { fileResponse } from './fileResponse'
 import { resolveMediaUrl, type ProbeTokens } from './mediaUrl'
 import type { QuickFiles } from './quick'
 import { makeQuickThumb } from './quickThumb'
@@ -29,10 +30,11 @@ export function handlePicxProtocol(db: Db, userData: string, tokens: ProbeTokens
       else if (resolved.fallback && existsSync(resolved.fallback.file)) r = resolved.fallback
       else return new Response('Not found', { status: 404 })
     }
-    const headers: Record<string, string> = {}
     const range = req.headers.get('range')
-    if (range) headers['range'] = range
-    const res = await net.fetch(pathToFileURL(r.file).toString(), { headers, bypassCustomProtocolHandlers: true })
+    const res =
+      range || r.mime.startsWith('video/')
+        ? await fileResponse(r.file, r.mime, range)
+        : await net.fetch(pathToFileURL(r.file).toString(), { bypassCustomProtocolHandlers: true })
     const out = new Headers(res.headers)
     out.set('content-type', r.mime)
     out.set('cache-control', 'no-cache')

@@ -1,5 +1,5 @@
 import type {
-  Album, AppSettings, DefaultViewer, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
+  Album, AppSettings, DefaultViewer, UserPreset, VideoEdit, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
   MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { EditParams } from './edits'
@@ -77,6 +77,16 @@ export interface PicxInvokeApi {
   getEdits(id: number): Promise<{ params: EditParams; version: number; derivativesReady: boolean } | null>
   saveEdits(id: number, params: EditParams, previewJpeg: Uint8Array): Promise<number>
   revertEdits(id: number): Promise<void>
+  /** The user's own editor presets. */
+  listPresets(): Promise<UserPreset[]>
+  savePresets(list: UserPreset[]): Promise<UserPreset[]>
+  /** Whether videos can be trimmed, rotated and muted here. */
+  canEditVideo(): Promise<boolean>
+  /** Save part of a video as a new file beside it; null when cancelled. Progress arrives through onVideoProgress. */
+  saveVideo(id: number, edit: VideoEdit): Promise<{ path: string } | null>
+  cancelVideo(): Promise<void>
+  /** Save a frame of a video (PNG) as a photo beside it. */
+  saveFrame(id: number, png: Uint8Array, atMs: number): Promise<{ path: string }>
   /** Folder picker for exports; null when cancelled. */
   chooseExportFolder(): Promise<string | null>
   /** Write rendered PNG bytes as a new file (next to the original when dir is null). Never overwrites. */
@@ -158,6 +168,7 @@ export interface PicxEventsApi {
   onUpdateStatus(cb: (s: UpdateState) => void): () => void
   onPhoneStatus(cb: (s: PhoneStatus[]) => void): () => void
   onQuick(cb: () => void): () => void
+  onVideoProgress(cb: (done: number) => void): () => void
   onShowMedia(cb: () => void): () => void
 }
 
@@ -180,7 +191,7 @@ export const INVOKE_METHODS = [
   'putBackInCollection', 'refreshCollections',
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
   'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
-  'copyMedia', 'copyPng', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'openLibrary', 'defaultViewer'
+  'copyMedia', 'copyPng', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
@@ -192,6 +203,7 @@ export const EVT_ANALYSIS_STATUS = 'picx:event:analysisStatus'
 export const EVT_GROUPS_CHANGED = 'picx:event:groupsChanged'
 export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
 export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
+export const EVT_VIDEO_PROGRESS = 'picx:event:videoProgress'
 export const EVT_QUICK = 'picx:event:quick'
 export const EVT_SHOW_MEDIA = 'picx:event:showMedia'
 
