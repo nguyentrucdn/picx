@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { renameSync, statSync } from 'fs'
-import { basename, dirname, extname, join } from 'path'
+import { statSync } from 'fs'
+import { basename, dirname, extname } from 'path'
 import { channel, USER_ERRORS, type InvokeMethod, type PicxInvokeApi } from '@shared/api'
 import type { AppSettings } from '@shared/types'
 import {
@@ -28,6 +28,7 @@ import { cacheUsage, cleanCache, countMissing, removeMissing } from './cacheUpke
 import { getSettings, updateSettings } from './settings'
 import { RELEASES, type UpdateService } from './updates'
 import { listTrashLog, trashMedia, trashSummary } from './trash'
+import { trashItem } from './trashItem'
 import type { ContentSearch } from './contentSearch'
 import type { PhoneService } from './phone/service'
 
@@ -46,14 +47,6 @@ export interface IpcHooks {
   updates?: UpdateService
   phones?: PhoneService
   search?: ContentSearch
-}
-
-let testTrashSeq = 0
-/** The OS trash; end-to-end tests set PICX_TEST_TRASH_DIR so test files never land in the real trash. */
-async function trashItem(path: string): Promise<void> {
-  const dir = app.isPackaged ? undefined : process.env.PICX_TEST_TRASH_DIR
-  if (!dir) return shell.trashItem(path)
-  renameSync(path, join(dir, `${Date.now()}-${++testTrashSeq}-${basename(path)}`))
 }
 
 export function registerIpc(svc: LibraryService, analysis: AnalysisService, extra: Handlers = {}, hooks: IpcHooks = {}): void {
@@ -209,10 +202,6 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     removeFromAlbum: (albumId, ids) => {
       removeFromAlbum(db, albumId, ids)
       svc.changed()
-    },
-    openExternal: async (id) => {
-      const err = await shell.openPath(pathOf(id))
-      if (err) throw new Error(err)
     },
     revealInFolder: (id) => shell.showItemInFolder(pathOf(id)),
     openFolder: async (folderId, dirPath) => {

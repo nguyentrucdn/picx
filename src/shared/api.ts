@@ -1,5 +1,5 @@
 import type {
-  Album, AppSettings, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
+  Album, AppSettings, DefaultViewer, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
   MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { EditParams } from './edits'
@@ -52,6 +52,7 @@ export interface PicxInvokeApi {
   refreshCollections(): Promise<void>
   trash(ids: number[]): Promise<TrashResult>
   listTrashLog(): Promise<TrashLogEntry[]>
+  /** Open the file in another app than picx. */
   openExternal(id: number): Promise<void>
   revealInFolder(id: number): Promise<void>
   getStatus(): Promise<LibraryStatus>
@@ -119,6 +120,34 @@ export interface PicxInvokeApi {
   /** Permanently delete these photos from the connected phone (after checking each one is the photo picx copied). */
   removeFromPhone(phoneId: number, itemIds: number[]): Promise<PhoneRemovalResult>
   getPathForFile(file: File): string
+  /** The library photo to show because the user opened its file (once). */
+  takeShowMedia(): Promise<number | null>
+  /** Quick window: files opened from outside the library. */
+  quickState(): Promise<QuickState | null>
+  quickReveal(token: string): Promise<void>
+  quickOpenElsewhere(token: string): Promise<void>
+  /** Add the file's folder to the library and show the file there. */
+  quickAddFolder(token: string): Promise<void>
+  /** Copy the photo as shown: turned this many quarters clockwise. */
+  quickCopy(token: string, turns: number): Promise<void>
+  quickInfo(token: string): Promise<QuickInfo>
+  /** Names of the linked files that would go to the trash with this one. */
+  quickTrashPlan(token: string): Promise<string[]>
+  /** Move to the trash what quickTrashPlan said for this file. */
+  quickTrash(token: string): Promise<void>
+  /** Copy a library photo's original, or an edited one already rendered. */
+  copyMedia(id: number): Promise<void>
+  copyPng(png: Uint8Array): Promise<void>
+  /** A photo as a JPEG to print, as shown: turned this many quarters, or a library photo's original. */
+  quickPrintable(token: string, turns: number): Promise<Uint8Array>
+  printable(id: number): Promise<Uint8Array>
+  /** macOS's Share menu, for the file itself; for an edited photo, for the given rendering. */
+  quickShare(token: string): Promise<void>
+  shareMedia(id: number, png?: Uint8Array): Promise<void>
+  /** Show the library window. */
+  openLibrary(): Promise<void>
+  /** Whether picx opens the computer's photos and videos; with `set`, after asking the system to make it so. */
+  defaultViewer(set?: 'photos' | 'videos'): Promise<DefaultViewer>
 }
 
 export interface PicxEventsApi {
@@ -128,6 +157,8 @@ export interface PicxEventsApi {
   onGroupsChanged(cb: () => void): () => void
   onUpdateStatus(cb: (s: UpdateState) => void): () => void
   onPhoneStatus(cb: (s: PhoneStatus[]) => void): () => void
+  onQuick(cb: () => void): () => void
+  onShowMedia(cb: () => void): () => void
 }
 
 export type PicxApi = PicxInvokeApi & PicxEventsApi
@@ -147,7 +178,9 @@ export const INVOKE_METHODS = [
   'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone', 'searchContent',
   'listCollections', 'saveSearch', 'renameCollection', 'setCollectionHidden', 'deleteCollection', 'excludeFromCollection',
   'putBackInCollection', 'refreshCollections',
-  'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople'
+  'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
+  'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
+  'copyMedia', 'copyPng', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'openLibrary', 'defaultViewer'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
@@ -159,6 +192,8 @@ export const EVT_ANALYSIS_STATUS = 'picx:event:analysisStatus'
 export const EVT_GROUPS_CHANGED = 'picx:event:groupsChanged'
 export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
 export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
+export const EVT_QUICK = 'picx:event:quick'
+export const EVT_SHOW_MEDIA = 'picx:event:showMedia'
 
 /** Errors crossing IPC lose their class; we encode a code in the message. */
 export const USER_ERRORS = {

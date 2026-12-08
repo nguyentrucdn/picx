@@ -14,6 +14,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),
+          quick: resolve('src/renderer/quick.html'),
           'video-probe': resolve('src/renderer/video-probe.html'),
           'pipeline-check': resolve('src/renderer/pipeline-check.html')
         }

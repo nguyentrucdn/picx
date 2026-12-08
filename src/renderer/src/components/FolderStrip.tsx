@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MediaPages } from '../lib/mediaPages'
-import type { StripDock } from '../lib/stripPrefs'
+import type { MediaKind, QuickState } from '@shared/types'
+import { STRIP_SIZE, type StripDock } from '../lib/stripPrefs'
 import { virtualRange } from '../lib/virtualRange'
+import { SizeSlider } from './SizeSlider'
 import { formatDuration } from './Thumb'
 
-const ITEM = 92 // px per thumbnail, including the gap
+const GAP = 8 // px between thumbnails
 const DOCKS: { dock: StripDock; label: string }[] = [
   { dock: 'left', label: 'Dock left' },
   { dock: 'right', label: 'Dock right' },
@@ -12,13 +14,53 @@ const DOCKS: { dock: StripDock; label: string }[] = [
   { dock: 'bottom', label: 'Dock bottom' }
 ]
 
+export interface StripItem {
+  key: string | number
+  name: string
+  kind: MediaKind
+  durationMs: number | null
+  /** Its thumbnail, once there is one. */
+  thumb: string | null
+  /** No thumbnail, but a video to show a frame of. */
+  video?: string
+}
+/** What a strip shows: library pages that load as needed, or a plain list. */
+export interface StripSource {
+  get(index: number): StripItem | undefined
+  ensure(first: number, last: number): void
+  subscribe(fn: () => void): () => void
+}
+
+export const librarySource = (pages: MediaPages): StripSource => ({
+  get: (i) => {
+    const m = pages.get(i)
+    return m && { key: m.id, name: m.name, kind: m.kind, durationMs: m.durationMs, thumb: m.thumbState === 'ready' ? `picx://thumb/${m.id}?v=${m.editVersion}` : null }
+  },
+  ensure: (a, b) => pages.ensure(a, b),
+  subscribe: (fn) => pages.subscribe(fn)
+})
+
+export const quickSource = (items: QuickState['items']): StripSource => ({
+  get: (i) => {
+    const m = items[i]
+    if (!m) return undefined
+    const base = { key: m.token, name: m.name, kind: m.kind, durationMs: null }
+    return m.kind === 'photo' ? { ...base, thumb: `picx://quickthumb/${m.token}` } : { ...base, thumb: null, video: `picx://quick/${m.token}` }
+  },
+  ensure: () => undefined,
+  subscribe: () => () => undefined
+})
+
 /** Thumbnails of every item in the viewed photo's folder; only the visible ones are rendered. */
 export function FolderStrip(props: {
-  pages: MediaPages
+  pages: StripSource
   count: number
   current: number
   dock: StripDock
   collapsed: boolean
+  /** Thumbnail size. */
+  size: number
+  onSize(n: number): void
   /** Changes after each reload of the list, so visible thumbnails are fetched again. */
   version: number
   onPick(index: number): void
@@ -26,6 +68,7 @@ export function FolderStrip(props: {
   onToggle(): void
 }): React.JSX.Element {
   const { pages, count, current, dock, collapsed } = props
+  const ITEM = props.size + GAP
   const vertical = dock === 'left' || dock === 'right'
   const scroller = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ offset: 0, size: 0 })
@@ -60,7 +103,7 @@ export function FolderStrip(props: {
       else el.scrollLeft = to
       measure()
     }
-  }, [current, vertical, collapsed, count]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current, vertical, collapsed, count, ITEM]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [first, last] = virtualRange(scroll.offset, scroll.size || 800, ITEM, count, 4)
   useEffect(() => {
@@ -73,14 +116,15 @@ export function FolderStrip(props: {
     const style = vertical ? { top: i * ITEM } : { left: i * ITEM }
     items.push(
       <button
-        key={m ? m.id : `p${i}`}
+        key={m ? m.key : `p${i}`}
         className={`strip-item ${i === current ? 'current' : ''}`}
         style={style}
         title={m?.name}
         data-testid="strip-item"
         onClick={() => props.onPick(i)}
       >
-        {m && m.thumbState === 'ready' && <img src={`picx://thumb/${m.id}?v=${m.editVersion}`} alt="" draggable={false} />}
+        {m?.thumb && <img src={m.thumb} alt="" draggable={false} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />}
+        {m?.video && <video src={`${m.video}#t=0.1`} muted preload="metadata" tabIndex={-1} />}
         {m?.kind === 'video' && <span className="strip-video">▶ {m.durationMs ? formatDuration(m.durationMs) : ''}</span>}
       </button>
     )
@@ -91,12 +135,13 @@ export function FolderStrip(props: {
       <button className="ghost strip-toggle" onClick={props.onToggle} title={collapsed ? 'Show the folder strip (S)' : 'Hide the folder strip (S)'} data-testid="strip-toggle">
         {collapsed ? '▸' : '▾'} {count.toLocaleString()}
       </button>
+      {!collapsed && <SizeSlider value={props.size} range={STRIP_SIZE} onChange={props.onSize} />}
       <div className="menu-wrap">
         <button className="ghost" onClick={() => setMenu((v) => !v)} title="Strip position" data-testid="strip-menu">
           ⋯
         </button>
         {menu && (
-          <div className={`menu strip-dock-menu ${dock === 'right' ? 'right' : ''}`} onMouseLeave={() => setMenu(false)}>
+          <div className={`menu strip-dock-menu ${dock === 'left' ? '' : 'right'}`} onMouseLeave={() => setMenu(false)}>
             {DOCKS.map((d) => (
               <button
                 key={d.dock}
@@ -116,7 +161,7 @@ export function FolderStrip(props: {
   )
 
   return (
-    <div className={`strip ${vertical ? 'vertical' : 'horizontal'} ${collapsed ? 'collapsed' : ''}`} data-testid="strip">
+    <div className={`strip ${vertical ? 'vertical' : 'horizontal'} ${collapsed ? 'collapsed' : ''}`} data-testid="strip" style={{ '--strip': `${props.size}px` } as React.CSSProperties}>
       {head}
       {!collapsed && (
         <div ref={scroller} className="strip-scroll" onScroll={measure}>

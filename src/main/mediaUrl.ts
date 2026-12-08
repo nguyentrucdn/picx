@@ -48,6 +48,8 @@ export interface ResolvedMedia {
   fallback?: { file: string; mime: string }
   /** `file` is a cache entry made on demand from this original (full-resolution JPEG). */
   generateFrom?: string
+  /** … as a small thumbnail instead. */
+  thumb?: boolean
 }
 
 export function resolveMediaUrl(db: Db, userData: string, url: string, tokens?: ProbeTokens): ResolvedMedia | null {
@@ -76,6 +78,10 @@ export function resolveMediaUrl(db: Db, userData: string, url: string, tokens?: 
     case 'preview': {
       const plain = { file: previewPath(userData, m.contentHash), mime: 'image/jpeg' }
       return edits ? { file: editedPreviewPath(userData, m.contentHash, edits.version), mime: 'image/jpeg', fallback: plain } : plain
+    }
+    case 'live': {
+      const c = db.prepare("SELECT path FROM companions WHERE media_id = ? AND role = 'live_video' ORDER BY path LIMIT 1").get(m.id) as { path: string } | undefined
+      return c ? { file: c.path, mime: mimeOf(c.path) } : null
     }
     case 'original':
       return { file: m.path, mime: mimeOf(m.path) }

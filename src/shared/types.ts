@@ -228,3 +228,29 @@ export interface PhoneRemovalResult {
    *  failed — the phone was unplugged/locked or refused (e.g. iCloud Photos). Skipped photos stay offered. */
   skipped: { itemId: number; reason: 'changed' | 'gone' | 'failed' }[]
 }
+
+/** What the quick window shows: files opened from outside the library. */
+export interface QuickState {
+  /** Changes when the user opens something else. */
+  openId: number
+  items: { token: string; name: string; kind: MediaKind; live: boolean }[]
+  /** The file to show first. */
+  start: string
+}
+
+export interface QuickInfo {
+  path: string
+  name: string
+  size: number
+  /** When it was taken; for videos, and photos that don't say, when the file was last changed. */
+  takenAt: number
+  width?: number
+  height?: number
+  cameraMake?: string
+  cameraModel?: string
+  lat?: number
+  lon?: number
+}
+
+/** Whether picx opens the computer's photos and videos; null: picx can't tell or change it, only explain how. */
+export type DefaultViewer = { photos: boolean; videos: boolean } | null

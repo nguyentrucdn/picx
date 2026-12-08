@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { AlbumsView } from './components/AlbumsView'
 import { CollectionGrid, CollectionsView } from './components/CollectionsView'
 import { FoldersView } from './components/FoldersView'
@@ -19,7 +20,15 @@ function App(): React.JSX.Element {
   const view = useApp((s) => s.view)
   const editing = useApp((s) => s.editing)
   const query = useApp((s) => s.query)
+  const thumbSize = useApp((s) => s.thumbSize)
   const setView = useApp((s) => s.setView)
+
+  // A photo of the library was opened from outside picx (before this window was ready, or now).
+  useEffect(() => {
+    const take = (): void => void window.picx.takeShowMedia().then((id) => (id == null ? undefined : useApp.getState().showMedia(id)))
+    take()
+    return window.picx.onShowMedia(take)
+  }, [])
 
   let content: React.JSX.Element
   if (view === 'phone') content = <PhoneView onLibraryChanged={reload} />
@@ -37,7 +46,7 @@ function App(): React.JSX.Element {
   else content = <TrashLogView />
 
   return (
-    <div className="app">
+    <div className="app" style={{ '--thumb': `${thumbSize}px` } as React.CSSProperties}>
       <Sidebar />
       {content}
       <StatusBar />

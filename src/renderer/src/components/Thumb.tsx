@@ -1,5 +1,6 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import type { MediaItem } from '@shared/types'
+import { SHARP_ABOVE } from '../lib/thumbPref'
 import { useApp } from '../store'
 
 export function formatDuration(ms: number | null): string {
@@ -21,12 +22,14 @@ export const Thumb = memo(function Thumb(props: {
 }): React.JSX.Element {
   const { item, size, selected } = props
   const stacks = useApp((s) => !!s.query.stacks)
+  const [noPreview, setNoPreview] = useState(false)
+  const sharp = size > SHARP_ABOVE && !noPreview
   const style = { width: size, height: size }
   if (!item) return <div className="tile loading" style={style} />
   const ready = item.thumbState === 'ready'
   return (
     <div
-      className={`tile ${selected ? 'selected' : ''} ${item.status === 'offline' ? 'offline' : ''} ${stacks && item.groupSize > 1 ? 'stacked' : ''}`}
+      className={`tile ${selected ? 'selected' : ''} ${item.status === 'offline' ? 'offline' : ''} ${stacks && item.groupSize > 1 ? 'stacked' : ''} ${size < 120 ? 'tiny' : ''}`}
       style={style}
       data-testid="tile"
       data-id={item.id}
@@ -35,7 +38,14 @@ export const Thumb = memo(function Thumb(props: {
       title={item.name}
     >
       {ready ? (
-        <img src={`picx://thumb/${item.id}?v=${item.editVersion}`} alt={item.name} loading="lazy" draggable={false} />
+        <img
+          src={`picx://${sharp ? 'preview' : 'thumb'}/${item.id}?v=${item.editVersion}`}
+          alt={item.name}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => sharp && setNoPreview(true)}
+        />
       ) : (
         <div className={`placeholder ${item.thumbState}`}>
           <span className="ph-icon">{item.kind === 'video' ? '▶' : '◼'}</span>

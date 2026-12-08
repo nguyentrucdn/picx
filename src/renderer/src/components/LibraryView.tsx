@@ -22,6 +22,7 @@ export function LibraryView(props: {
   const title = useApp((s) => s.title)
   const selection = useApp((s) => s.selection)
   const viewerIndex = useApp((s) => s.viewerIndex)
+  const viewerSeq = useApp((s) => s.viewerTarget?.seq)
   const qKey = JSON.stringify(query)
   const content = useContentSearch()
   const headers = query.albumId == null || query.search != null
@@ -121,7 +122,7 @@ export function LibraryView(props: {
           />
         )
       )}
-      {viewerIndex != null && data && <Viewer pages={pages} count={frozenCount || data.count} />}
+      {viewerIndex != null && data && <Viewer key={viewerSeq ?? 0} pages={pages} count={frozenCount || data.count} />}
     </div>
   )
 }

@@ -2,14 +2,13 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MediaItem, TimelineBucket } from '@shared/types'
 import { reportActivity } from '../lib/analysis'
-import { buildRows, rowIndexOfItem } from '../lib/layout'
+import { buildRows, offsetOfItem, rowIndexOfItem } from '../lib/layout'
 import type { MediaPages } from '../lib/mediaPages'
 import { useApp } from '../store'
 import { Thumb } from './Thumb'
 
 const GAP = 4
 const PAD = 16
-const MIN_TILE = 180
 const HEADER_H = 44
 
 export function TimelineGrid(props: {
@@ -26,6 +25,7 @@ export function TimelineGrid(props: {
   const selection = useApp((s) => s.selection)
   const select = useApp((s) => s.select)
   const openViewer = useApp((s) => s.openViewer)
+  const thumbSize = useApp((s) => s.thumbSize)
   const anchor = useRef<number | null>(null)
 
   const [, force] = useState(0)
@@ -40,7 +40,7 @@ export function TimelineGrid(props: {
   }, [])
 
   const inner = Math.max(0, width - PAD * 2)
-  const columns = Math.max(1, Math.floor((inner + GAP) / (MIN_TILE + GAP)))
+  const columns = Math.max(1, Math.floor((inner + GAP) / (thumbSize + GAP)))
   const tile = Math.floor((inner - GAP * (columns - 1)) / columns)
   const rows = useMemo(() => buildRows(buckets, columns, headers, navigator.language), [buckets, columns, headers])
 
@@ -61,7 +61,35 @@ export function TimelineGrid(props: {
     pages.ensure(first.startIndex, last.startIndex + last.count - 1)
   })
 
+  // Changing the thumbnail size keeps the same photos in view: the first one on screen when the user last scrolled
+  // (−1: the very top). The grid settles over a few renders, which also scroll it, so its place is restored after each.
+  const topItem = useRef(-1)
+  const settling = useRef(0)
+  const onScroll = (): void => {
+    reportActivity()
+    if (performance.now() < settling.current) return
+    const y = parentRef.current?.scrollTop ?? 0
+    const row = virtualizer.getVirtualItems().find((v) => rows[v.index]?.type === 'cells' && v.end > y)
+    const r = row && rows[row.index]
+    if (r?.type === 'cells') topItem.current = y < HEADER_H ? -1 : r.startIndex
+  }
+  const sized = useRef(thumbSize)
+  useLayoutEffect(() => {
+    if (sized.current !== thumbSize) settling.current = performance.now() + 200
+    sized.current = thumbSize
+    if (performance.now() >= settling.current) return
+    const y = topItem.current < 0 ? 0 : Math.max(0, offsetOfItem(rows, topItem.current, tile + GAP, HEADER_H))
+    const restore = (): void => void (parentRef.current && (parentRef.current.scrollTop = y))
+    const frame = requestAnimationFrame(restore)
+    return () => cancelAnimationFrame(frame)
+  })
+
+  const scrolledAt = useRef(thumbSize)
   useEffect(() => {
+    if (scrolledAt.current !== thumbSize) {
+      scrolledAt.current = thumbSize // only the size changed: the effect above keeps the place
+      return
+    }
     if (props.scrollToIndex == null) return
     const r = rowIndexOfItem(rows, props.scrollToIndex)
     if (r >= 0) virtualizer.scrollToIndex(r, { align: 'auto' })
@@ -91,7 +119,7 @@ export function TimelineGrid(props: {
   }
 
   return (
-    <div ref={parentRef} className="grid-scroll" tabIndex={0} onKeyDown={onKeyDown} onScroll={reportActivity} data-testid="grid">
+    <div ref={parentRef} className="grid-scroll" tabIndex={0} onKeyDown={onKeyDown} onScroll={onScroll} onWheel={() => (settling.current = 0)} onPointerDown={() => (settling.current = 0)} data-testid="grid">
       <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
         {vItems.map((v) => {
           const row = rows[v.index]

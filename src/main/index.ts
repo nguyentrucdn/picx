@@ -1,25 +1,38 @@
 import { app, crashReporter, shell, BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'fs'
-import { join, sep } from 'path'
+import { stat } from 'fs/promises'
+import { basename, dirname, join, parse, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
-import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_STATUS, EVT_UPDATE_STATUS } from '@shared/api'
+import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, USER_ERRORS } from '@shared/api'
 import { AnalysisService } from './analysis'
+import { copyPicture } from './clipboard'
+import { copyPng, printJpeg } from './copyImage'
 import { ContentSearch } from './contentSearch'
 import { getSettings } from './settings'
 import { EngineSupervisor, resolveEngineCommand } from './engine/supervisor'
 import { openDb } from './db/db'
+import { defaultViewer, openElsewhere } from './defaultViewer'
 import { registerIpc } from './ipc'
 import { LibraryService } from './libraryService'
-import { ProbeTokens } from './mediaUrl'
+import { ProbeTokens, resolveMediaUrl, type ResolvedMedia } from './mediaUrl'
 import { handlePicxProtocol, registerSchemePrivileges } from './protocol'
+import { filesFromArgs, findInLibrary, mediaKind, QuickFiles } from './quick'
+import { linkedFiles, trashQuick } from './quickTrash'
+import { shareFile } from './share'
+import { trashItem } from './trashItem'
+import sharp from './imaging'
+import { readPhotoMeta } from './scan/metadata'
+import { makeFullRes } from './thumbs/render'
+import { makeQuickTemp, removeQuickTemp } from './quickTemp'
 import { findUp } from './util/projectRoot'
 import { canSelfUpdate, UpdateService } from './updates'
 import { createVideoProber } from './video/probe'
 import { resolveHelperCommand } from './phone/helper'
 import { PhoneService } from './phone/service'
-import { listFolders } from './library/folders'
+import { FolderOverlapError, listFolders } from './library/folders'
+import { getById } from './library/media'
 import { spawn } from 'child_process'
 
 if (process.env.PICX_USER_DATA) app.setPath('userData', process.env.PICX_USER_DATA)
@@ -32,21 +45,51 @@ registerSchemePrivileges()
 // One instance per library: a second launch focuses the existing window and exits.
 const isPrimary = app.requestSingleInstanceLock()
 if (!isPrimary) app.quit()
-app.on('second-instance', () => {
-  const w = BrowserWindow.getAllWindows().find((x) => x.isVisible())
-  if (w) {
-    if (w.isMinimized()) w.restore()
-    w.focus()
-  }
+app.on('second-instance', (_e, argv, cwd) => {
+  const files = filesFromArgs(argv, cwd)
+  if (files.length) receive(files)
+  else openLibrary?.()
 })
+
+// Files to show: from the command line, or from macOS, which may send them before picx is ready and one at a time.
+const received: string[] = []
+let receiveTimer: NodeJS.Timeout | null = null
+let lastReceived = 0
+let openFiles: ((paths: string[]) => void) | null = null
+let openLibrary: (() => void) | null = null
+
+function receive(paths: string[]): void {
+  received.push(...paths)
+  lastReceived = Date.now()
+  if (!openFiles || receiveTimer) return
+  receiveTimer = setTimeout(() => {
+    receiveTimer = null
+    openFiles?.([...new Set(received.splice(0))])
+  }, 100)
+}
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  if (mediaKind(path)) receive([path])
+  else openLibrary?.()
+})
+if (isPrimary) received.push(...filesFromArgs(process.argv, process.cwd()))
 
 let service: LibraryService | null = null
 let engine: EngineSupervisor | null = null
 let analysis: AnalysisService | null = null
 let updates: UpdateService | null = null
 let phones: PhoneService | null = null
+let libraryWin: BrowserWindow | null = null
+let quickWin: BrowserWindow | null = null
+let quickTmp: string | null = null
 
-function createWindow(): BrowserWindow {
+function focusWindow(w: BrowserWindow): void {
+  if (w.isMinimized()) w.restore()
+  if (w.isVisible()) w.focus() // a new window shows itself once ready
+  if (process.platform === 'darwin') app.focus({ steal: true })
+}
+
+function createWindow(page: 'index' | 'quick'): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -67,15 +110,17 @@ function createWindow(): BrowserWindow {
   win.on('ready-to-show', () => win.show())
   // Hidden helper windows (video probe) must not keep the app alive on Windows/Linux.
   win.on('closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    if (win === libraryWin) libraryWin = null
+    if (win === quickWin) quickWin = null
+    if (process.platform !== 'darwin' && !libraryWin && !quickWin) app.quit()
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e) => e.preventDefault())
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/${page}.html`)
+  else win.loadFile(join(__dirname, `../renderer/${page}.html`))
   return win
 }
 
@@ -91,7 +136,9 @@ app.whenReady().then(async () => {
   // Opt-in, local only (§5.1): dumps stay in the crashDumps folder; nothing is uploaded.
   if (getSettings(db).crashReports) crashReporter.start({ uploadToServer: false })
   const tokens = new ProbeTokens()
-  handlePicxProtocol(db, userData, tokens)
+  quickTmp = makeQuickTemp(app.getPath('temp'))
+  const quick = new QuickFiles(quickTmp)
+  handlePicxProtocol(db, userData, tokens, quick)
   service = new LibraryService(db, userData, createVideoProber(tokens, userData))
   service.on('changed', () => broadcast(EVT_LIBRARY_CHANGED))
   service.on('status', (s) => broadcast(EVT_STATUS, s))
@@ -154,19 +201,151 @@ app.whenReady().then(async () => {
   })
   phones.on('status', (s) => broadcast(EVT_PHONE_STATUS, s))
   service.on('changed', () => phones?.libraryChanged())
-  registerIpc(service, analysis, {}, { updates, canSelfUpdate: () => selfUpdate, phones, search: new ContentSearch(db, engine) })
-  createWindow()
-  await service.start()
-  analysis.start()
-  updates.start()
-  phones.start()
+
+  // Scanning, analysis, phones and updates wait for the library window, so a photo opened from elsewhere shows at once.
+  let started = false
+  const startServices = async (): Promise<void> => {
+    if (started) return
+    started = true
+    await library.start()
+    analysis?.start()
+    updates?.start()
+    phones?.start()
+  }
+  openLibrary = () => {
+    if (libraryWin) return focusWindow(libraryWin)
+    libraryWin = createWindow('index')
+    void startServices()
+  }
+  let showMedia: number | null = null
+  const showInLibrary = (id: number): void => {
+    showMedia = id
+    openLibrary?.()
+    libraryWin?.webContents.send(EVT_SHOW_MEDIA)
+  }
+  openFiles = (paths) => {
+    const id = paths.length === 1 ? findInLibrary(db, paths[0]) : null
+    if (id != null) return showInLibrary(id)
+    const listed = quick.open(paths)
+    if (quickWin) {
+      quickWin.webContents.send(EVT_QUICK)
+      focusWindow(quickWin)
+    } else quickWin = createWindow('quick')
+    void listed.then((changed) => changed && quickWin?.webContents.send(EVT_QUICK))
+  }
+  const quickPath = (token: string): string => {
+    const p = quick.pathOf(token)
+    if (!p) throw new Error(USER_ERRORS.notFound)
+    return p
+  }
+  /** Add a quick file's folder to the library, then show the file there as soon as the scan has found it. */
+  const addQuickFolder = async (token: string): Promise<void> => {
+    const path = quickPath(token)
+    try {
+      await library.addFolderPath(dirname(path))
+    } catch (e) {
+      if (!(e instanceof FolderOverlapError)) throw e
+      const f = folderOf(path) // already in the library, but this file isn't yet
+      if (f) void library.scan(f.id)
+    }
+    openLibrary?.()
+    quickWin?.close()
+    for (;;) {
+      const scanning = library.status.scanning
+      const id = findInLibrary(db, path)
+      if (id != null) return showInLibrary(id)
+      if (!scanning) return
+      await new Promise((r) => setTimeout(r, 200))
+    }
+  }
+  /** A photo's file, converted first when picx must (HEIC, TIFF). */
+  const readable = async (r: ResolvedMedia | null): Promise<string> => {
+    if (!r) throw new Error(USER_ERRORS.notFound)
+    if (r.generateFrom && !existsSync(r.file) && !(await makeFullRes(r.generateFrom, r.file))) throw new Error('This photo can’t be read.')
+    return r.file
+  }
+  const quickPhoto = (token: string): Promise<string> => readable(quick.resolve(`picx://quick/${token}`))
+  const libraryPhoto = (id: number): Promise<string> => readable(resolveMediaUrl(db, userData, `picx://fullres/${id}`))
+  const temp = quickTmp
+  /** What the user was asked about deleting, by token: exactly that is deleted. */
+  const toTrash = new Map<string, { path: string; linked: string[] }>()
+  const helperPath = helper && app.isPackaged ? helper.command : null
+  registerIpc(
+    service,
+    analysis,
+    {
+      openExternal: async (id) => {
+        const m = getById(db, id)
+        if (!m) throw new Error(USER_ERRORS.notFound)
+        await openElsewhere(m.path)
+      },
+      takeShowMedia: () => {
+        const id = showMedia
+        showMedia = null
+        return id
+      },
+      quickState: () => quick.state,
+      quickReveal: (token) => shell.showItemInFolder(quickPath(token)),
+      quickOpenElsewhere: (token) => openElsewhere(quickPath(token)),
+      quickAddFolder: addQuickFolder,
+      quickCopy: async (token, turns) => copyPicture(await copyPng(await quickPhoto(token), turns)),
+      copyMedia: async (id) => copyPicture(await copyPng(await libraryPhoto(id))),
+      quickPrintable: async (token, turns) => printJpeg(await quickPhoto(token), turns),
+      printable: async (id) => printJpeg(await libraryPhoto(id)),
+      quickShare: (token) => shareFile(quickPath(token)),
+      shareMedia: async (id, png) => {
+        const m = getById(db, id)
+        if (!m) throw new Error(USER_ERRORS.notFound)
+        if (!png) return shareFile(m.path)
+        const file = join(temp, `${parse(m.name).name}.jpg`)
+        await sharp(Buffer.from(png.buffer, png.byteOffset, png.byteLength)).flatten({ background: '#fff' }).jpeg({ quality: 92 }).toFile(file)
+        shareFile(file)
+      },
+      copyPng: (png) => copyPicture(Buffer.from(png.buffer, png.byteOffset, png.byteLength)),
+      quickInfo: async (token) => {
+        const path = quickPath(token)
+        const s = await stat(path)
+        const base = { path, name: basename(path), size: s.size, takenAt: s.mtimeMs }
+        return mediaKind(path) === 'photo' ? { ...base, ...(await readPhotoMeta(path, s.mtimeMs)) } : base
+      },
+      quickTrashPlan: async (token) => {
+        const path = quickPath(token)
+        const linked = await linkedFiles(db, path)
+        toTrash.set(token, { path, linked })
+        return linked.map((p) => basename(p))
+      },
+      quickTrash: async (token) => {
+        const t = toTrash.get(token)
+        toTrash.delete(token)
+        if (!t) throw new Error(USER_ERRORS.notFound)
+        try {
+          await trashQuick(db, t.path, t.linked, trashItem)
+        } finally {
+          quick.remove([t.path, ...t.linked].filter((p) => !existsSync(p)))
+          library.changed()
+        }
+      },
+      openLibrary: () => openLibrary?.(),
+      defaultViewer: (set) => defaultViewer(helperPath, set)
+    },
+    { updates, canSelfUpdate: () => selfUpdate, phones, search: new ContentSearch(db, engine) }
+  )
+  if (received.length) openFiles([...new Set(received.splice(0))])
+  else openLibrary()
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length === 0) createWindow()
+    // Opening a file also activates picx; give it time to arrive before showing the library instead.
+    setTimeout(() => {
+      if (!libraryWin && !quickWin && Date.now() - lastReceived > 1000) openLibrary?.()
+    }, 250)
   })
 })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('will-quit', () => {
+  if (quickTmp) removeQuickTemp(quickTmp, app.getPath('temp'))
 })
 
 app.on('before-quit', () => {

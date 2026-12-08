@@ -96,6 +96,8 @@ describe('trashMedia', () => {
       if (f.endsWith(join('main', 'cacheUpkeep.ts'))) return false
       // phone/archive.ts removes only its own hidden `.<name>.picx-part` files (guarded in removeOwnPart).
       if (f.endsWith(join('phone', 'archive.ts'))) return false
+      // quickTemp.ts removes only its own temporary folder (guarded in removeQuickTemp).
+      if (f.endsWith(join('main', 'quickTemp.ts'))) return false
       return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)
     })
     expect(offenders).toEqual([])

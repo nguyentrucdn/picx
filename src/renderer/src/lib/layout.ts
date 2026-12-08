@@ -44,3 +44,12 @@ export function rowIndexOfItem(rows: Row[], itemIndex: number): number {
   }
   return -1
 }
+
+/** Distance from the top of the grid to the row holding an item, or −1. */
+export function offsetOfItem(rows: Row[], itemIndex: number, cellH: number, headerH: number): number {
+  const at = rowIndexOfItem(rows, itemIndex)
+  if (at < 0) return -1
+  let y = 0
+  for (let i = 0; i < at; i++) y += rows[i].type === 'header' ? headerH : cellH
+  return y
+}

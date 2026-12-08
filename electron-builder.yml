@@ -50,6 +50,25 @@ mac:
     # iPhone access (ImageCaptureCore), universal binary built by `npm run phone:build`
     - from: native/phone-mac/dist/picx-phone
       to: phone/picx-phone
+  extendInfo:
+    # Offered under "Open with"; rank Alternate: never the default unless the user chooses it.
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: Photo
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.jpeg, public.png, org.webmproject.webp, public.heic, public.heif, com.compuserve.gif, public.tiff]
+      - CFBundleTypeName: Video
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.mpeg-4, com.apple.quicktime-movie, com.apple.m4v-video, org.webmproject.webm, org.matroska.mkv]
+    # macOS itself has no type for .mkv
+    UTImportedTypeDeclarations:
+      - UTTypeIdentifier: org.matroska.mkv
+        UTTypeDescription: Matroska video
+        UTTypeConformsTo: [public.movie]
+        UTTypeTagSpecification:
+          public.filename-extension: [mkv]
+          public.mime-type: [video/x-matroska]
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
@@ -63,6 +82,7 @@ linux:
     - deb
   maintainer: picx contributors <noreply@picx.app>
   category: Graphics
+  mimeTypes: [image/jpeg, image/png, image/webp, image/heic, image/heif, image/gif, image/tiff, video/mp4, video/quicktime, video/x-m4v, video/webm, video/x-matroska]
   synopsis: Photo and video manager
 appImage:
   artifactName: ${name}-${version}-${arch}.${ext}

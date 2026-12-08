@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { mirrorEdits, turnEdits, type EditParams } from '@shared/edits'
+import { mirrorEdits, normalizeEdits, turnEdits, type EditParams } from '@shared/edits'
 import { BROWSER_PHOTO_EXT, extOf } from '@shared/formats'
 import type { Flag, MediaItem, MediaQuery } from '@shared/types'
+import { renderFullRes } from '../editor/exportImage'
 import { applyQuickEdit } from '../editor/quickEdit'
 import { reportActivity } from '../lib/analysis'
+import { usePreload } from '../lib/preload'
+import { isCopyKey, useNote } from '../lib/useNote'
 import { MediaPages } from '../lib/mediaPages'
 import { loadStripPrefs, saveStripPrefs, type StripPrefs } from '../lib/stripPrefs'
 import { ZOOM_STEP, actualScale, clampZoom, zoomPercent } from '../lib/zoom'
 import { errorText, useApp } from '../store'
-import { FILE_MANAGER } from '../lib/fileManager'
-import { FolderStrip } from './FolderStrip'
+import { currentPlatform, FILE_MANAGER } from '../lib/fileManager'
+import { isPrintKey, printPicture } from '../lib/print'
+import { FolderStrip, librarySource } from './FolderStrip'
+import { LivePhoto } from './LivePhoto'
+import { MoreMenu } from './MoreMenu'
 import { InfoPanel } from './InfoPanel'
 import { TrashDialog } from './TrashDialog'
 import { VideoPlayer } from './VideoPlayer'
@@ -22,6 +28,12 @@ interface View {
   y: number
 }
 const FIT: View = { scale: 1, x: 0, y: 0 }
+
+/** A photo as the viewer shows it: the original when the browser can read it, otherwise picx's preview. */
+const photoUrl = (m: MediaItem): string =>
+  m.editVersion === 0 && BROWSER_PHOTO_EXT.includes(extOf(m.name)) ? `picx://original/${m.id}` : `picx://preview/${m.id}?v=${m.editVersion}`
+/** Longest side of a copied edited photo, as for others (main/copyImage). */
+const COPY_MAX = 4096
 
 const canEdit = (m: MediaItem): boolean => m.kind === 'photo' && m.thumbState === 'ready'
 
@@ -46,6 +58,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
   const [fullscreen, setFullscreen] = useState(false)
   const [trashing, setTrashing] = useState<MediaItem | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [note, showNote] = useNote()
   const root = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const img = useRef<HTMLImageElement>(null)
@@ -59,15 +72,17 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
   // The grid item that opened the viewer; its folder becomes the list.
   useEffect(() => pages.subscribe(() => force((n) => n + 1)), [pages])
   useEffect(() => pages.ensure(gridIndex, gridIndex), [pages, gridIndex])
-  const opened = pages.get(gridIndex)
+  const [target] = useState(() => useApp.getState().viewerTarget?.id ?? null)
+  const opened = target == null ? pages.get(gridIndex) : undefined
 
   // Folder list, keyed by an item in that folder (the anchor) — replaced when the anchor itself is trashed.
-  const [anchor, setAnchor] = useState<number | null>(null)
+  const [anchor, setAnchor] = useState<number | null>(target)
   useEffect(() => {
     if (anchor == null && opened) setAnchor(opened.id)
   }, [anchor, opened])
   const query = useMemo<MediaQuery | null>(() => (anchor == null ? null : { sort: 'taken_asc', dirOf: anchor }), [anchor])
   const list = useMemo(() => (query ? new MediaPages(query) : null), [query])
+  const strips = useMemo(() => (list ? librarySource(list) : null), [list])
   const [count, setCount] = useState(0)
   const countRef = useRef(0) // latest count for key handling between a load and the next render
   const [pos, setPos] = useState(-1)
@@ -219,6 +234,54 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
     [current]
   )
 
+  // The photos on either side load once this one is on screen.
+  const near = list && pos >= 0 && (size || item?.kind === 'video') ? [list.get(pos + 1), list.get(pos - 1)] : []
+  usePreload(near.filter((m) => m != null).filter(canEdit).map(photoUrl))
+
+  /** An edited photo as it looks now; null when it has no edits. */
+  const edited = useCallback(async (m: MediaItem, max: number | null) => {
+    const saved = m.editVersion > 0 ? await window.picx.getEdits(m.id) : null
+    return saved ? (await renderFullRes(m.id, normalizeEdits(saved.params), max)).bytes : null
+  }, [])
+  const copy = useCallback(async () => {
+    if (!current || !canEdit(current)) return
+    try {
+      const png = await edited(current, COPY_MAX)
+      if (png) await window.picx.copyPng(png)
+      else await window.picx.copyMedia(current.id)
+      showNote('Copied')
+    } catch (e) {
+      setError(`The photo couldn’t be copied. ${errorText(e)}`)
+    }
+  }, [current, edited, showNote])
+
+  const print = useCallback(async () => {
+    if (!current || !canEdit(current)) return
+    try {
+      const png = await edited(current, COPY_MAX)
+      await printPicture(png ?? (await window.picx.printable(current.id)), png ? 'image/png' : 'image/jpeg')
+    } catch (e) {
+      setError(`The photo couldn’t be printed. ${errorText(e)}`)
+    }
+  }, [current, edited])
+  const share = async (m: MediaItem): Promise<void> => {
+    try {
+      await window.picx.shareMedia(m.id, (await edited(m, null)) ?? undefined)
+    } catch (e) {
+      setError(`It couldn’t be shared. ${errorText(e)}`)
+    }
+  }
+
+  // ── Live Photo ──
+  const live = item?.kind === 'photo' && item.companionRoles.includes('live_video')
+  const [liveId, setLiveId] = useState<number | null>(null)
+  const livePlaying = live && liveId === item.id
+  const toggleLive = useCallback(() => {
+    if (!item || !live) return
+    setView(FIT)
+    setLiveId((id) => (id === item.id ? null : item.id))
+  }, [item, live])
+
   // ── zoom ──
   const actual = size ? actualScale(size.natural, size.fitted) : 1
   const zoomAt = useCallback(
@@ -323,6 +386,14 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
       const t = e.target
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || useApp.getState().editing) return
       if (document.querySelector('dialog[open]')) return // the dialog handles its own keys
+      if (isCopyKey(e)) {
+        e.preventDefault()
+        return void copy()
+      }
+      if (isPrintKey(e)) {
+        e.preventDefault()
+        return void print()
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
       if (k === 'Escape') {
@@ -341,6 +412,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
       else if (k === 'g' && current) void useApp.getState().showFolderOf(current.id)
       else if (k === 's') updateStrip({ collapsed: !strip.collapsed })
       else if (k === 'f') toggleFullscreen()
+      else if (k === 'l' && live) toggleLive()
       else if (item?.kind === 'photo' && (k === '+' || k === '=')) zoomAt(null, null, view.scale * ZOOM_STEP)
       else if (item?.kind === 'photo' && (k === '-' || k === '_')) zoomAt(null, null, view.scale / ZOOM_STEP)
       else if (item?.kind === 'photo' && k === 'z') toggleActual()
@@ -356,7 +428,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [close, go, rate, flag, item, current, edit, askTrash, playing, strip.collapsed, updateStrip, toggleFullscreen, zoomAt, view.scale, toggleActual, quickEdit])
+  }, [copy, print, live, toggleLive, close, go, rate, flag, item, current, edit, askTrash, playing, strip.collapsed, updateStrip, toggleFullscreen, zoomAt, view.scale, toggleActual, quickEdit])
 
   const onWheel = (e: React.WheelEvent): void => {
     if (item?.kind !== 'photo') return
@@ -372,9 +444,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
   if (!item) return <div className="viewer" data-testid="viewer" ref={root} />
 
   const photoSrc =
-    item.editVersion === 0 && BROWSER_PHOTO_EXT.includes(extOf(item.name)) && !useFallback
-      ? `picx://original/${item.id}`
-      : `picx://preview/${item.id}?v=${item.editVersion}`
+    useFallback ? `picx://preview/${item.id}?v=${item.editVersion}` : photoUrl(item)
   const photo = item.kind === 'photo' && item.thumbState !== 'unsupported' && item.thumbState !== 'failed'
   const editable = canEdit(item)
 
@@ -423,8 +493,8 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
         <button className={`ghost ${item.flag === 'pick' ? 'pick-on' : ''}`} onClick={() => flag(item.flag === 'pick' ? 'none' : 'pick')} title="Pick (P)">
           ⚑
         </button>
-        <button className={`ghost ${item.flag === 'reject' ? 'reject-on' : ''}`} onClick={() => flag(item.flag === 'reject' ? 'none' : 'reject')} title="Reject (X)">
-          ✕ Reject
+        <button className={`ghost ${item.flag === 'reject' ? 'reject-on' : ''}`} onClick={() => flag(item.flag === 'reject' ? 'none' : 'reject')} aria-label="Reject" title="Reject (X)">
+          ✕<span className="lbl"> Reject</span>
         </button>
         {item.groupSize > 1 && (
           <button
@@ -434,7 +504,7 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
             disabled={!current}
             onClick={() => current && useApp.getState().reviewGroupOf(current)}
           >
-            ▣ Group
+            ▣<span className="lbl"> Group</span>
           </button>
         )}
         {(collectionId != null || personId != null) && current && inCollection === current.id && (
@@ -448,17 +518,20 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
               else void window.picx.excludeFromCollection(collectionId!, [current.id], grouping)
             }}
           >
-            {personId != null ? '⊘ Not this person' : '⊘ Not in collection'}
+            ⊘<span className="lbl"> {personId != null ? 'Not this person' : 'Not in collection'}</span>
           </button>
         )}
+        <button className="ghost" aria-label="Copy" title="Copy the photo" disabled={!current || !editable} onClick={() => void copy()}>
+          ⧉
+        </button>
         <button className="ghost" aria-label="Show folder" title="Show this photo’s folder (G)" disabled={!current} onClick={() => current && void useApp.getState().showFolderOf(current.id)}>
-          📁 Folder
+          📁<span className="lbl"> Folder</span>
         </button>
         <button className="ghost" aria-label={`Show in ${FILE_MANAGER}`} title={`Show this file in ${FILE_MANAGER}`} disabled={!current} onClick={() => current && void window.picx.revealInFolder(current.id)}>
           ↗
         </button>
         <button className="ghost delete-btn" aria-label="Delete" title="Move to trash (Delete)" disabled={!current} onClick={() => current && askTrash(current)}>
-          🗑 Delete
+          🗑<span className="lbl"> Delete</span>
         </button>
         {editable && (
           <button className="ghost" disabled={!current} onClick={() => current && edit(current)} title="Edit (E)" data-testid="edit">
@@ -468,6 +541,12 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
         <button className={`ghost ${info ? 'active' : ''}`} onClick={() => setInfo((v) => !v)} title="Info (I)">
           ⓘ
         </button>
+        <MoreMenu
+          items={[
+            { label: 'Print…', disabled: !current || !editable, onClick: () => void print() },
+            ...(currentPlatform() === 'darwin' ? [{ label: 'Share…', disabled: !current, onClick: () => current && void share(current) }] : [])
+          ]}
+        />
       </div>
       {error && (
         <div className="viewer-error" role="alert" onClick={() => setError(null)}>
@@ -476,13 +555,15 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
       )}
       <div className="viewer-body">
         <div className={`viewer-main dock-${strip.dock}`}>
-          {list && count > 0 && (
+          {strips && count > 0 && (
             <FolderStrip
-              pages={list}
+              pages={strips}
               count={count}
               current={pos}
               dock={strip.dock}
               collapsed={strip.collapsed}
+              size={strip.size}
+              onSize={(size) => updateStrip({ size })}
               version={loaded}
               onPick={(i) => show(i)}
               onDock={(dock) => updateStrip({ dock })}
@@ -505,11 +586,11 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
             onMouseLeave={() => (drag.current = null)}
           >
             {item.kind === 'video' ? (
-              <VideoPlayer ref={video} id={item.id} />
+              <VideoPlayer key={item.id} ref={video} src={`picx://original/${item.id}`} openElsewhere={() => void window.picx.openExternal(item.id)} />
             ) : !photo ? (
               <div className="viewer-msg">
                 <p>{item.thumbState === 'unsupported' ? 'This computer can’t decode this image format.' : 'This file couldn’t be read.'}</p>
-                <button onClick={() => window.picx.openExternal(item.id)}>Open in default app</button>
+                <button onClick={() => window.picx.openExternal(item.id)}>Open in another app</button>
               </div>
             ) : (
               <img
@@ -522,6 +603,22 @@ export function Viewer(props: { pages: MediaPages; count: number }): React.JSX.E
                 onError={() => setUseFallback(true)}
                 style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
               />
+            )}
+            {live && (
+              <LivePhoto
+                src={`picx://live/${item.id}`}
+                playing={livePlaying}
+                onPlay={toggleLive}
+                onDone={(failed) => {
+                  setLiveId(null)
+                  if (failed) showNote('This Live Photo can’t be played here.')
+                }}
+              />
+            )}
+            {note && (
+              <div className="viewer-note" role="status">
+                {note}
+              </div>
             )}
             {pos > 0 && (
               <button className="nav-arrow left" onClick={() => go(-1)}>

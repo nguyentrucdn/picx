@@ -34,13 +34,13 @@ describe('virtualRange', () => {
 
 describe('strip preferences', () => {
   test('defaults: docked at the bottom, open', () => {
-    expect(DEFAULT_STRIP).toEqual({ dock: 'bottom', collapsed: false })
+    expect(DEFAULT_STRIP).toEqual({ dock: 'bottom', collapsed: false, size: 84 })
     expect(parseStripPrefs(null)).toEqual(DEFAULT_STRIP)
   })
   test('valid values round-trip; malformed values fall back per field', () => {
-    expect(parseStripPrefs('{"dock":"left","collapsed":true}')).toEqual({ dock: 'left', collapsed: true })
+    expect(parseStripPrefs('{"dock":"left","collapsed":true}')).toEqual({ dock: 'left', collapsed: true, size: 84 })
     expect(parseStripPrefs('{"dock":"middle","collapsed":"yes"}')).toEqual(DEFAULT_STRIP)
     expect(parseStripPrefs('not json')).toEqual(DEFAULT_STRIP)
-    expect(parseStripPrefs('{"dock":"top"}')).toEqual({ dock: 'top', collapsed: false })
+    expect(parseStripPrefs('{"dock":"top"}')).toEqual({ dock: 'top', collapsed: false, size: 84 })
   })
 })

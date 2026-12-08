@@ -4,8 +4,11 @@
 //
 //   picx-phone              run (events on stdout, calls on stdin)
 //   picx-phone --self-test  print one sample of each event, for the protocol test
+//   picx-phone --default-viewer <picx.app> [photos|videos]  whether that app opens them, after making it so if asked
+import AppKit
 import Foundation
 import ImageCaptureCore
+import UniformTypeIdentifiers
 
 // MARK: - output
 
@@ -33,6 +36,32 @@ if CommandLine.arguments.contains("--self-test") {
   emit(["event": "device", "key": "SELFTEST", "name": "Self-test iPhone", "kind": "iphone", "state": "ready"])
   emit(["event": "catalog", "key": "SELFTEST", "files": [["folder": "202611_a", "name": "IMG_8756.JPG", "size": 289008, "captured": 1762480070000]]])
   exit(0)
+}
+
+// MARK: - default viewer
+
+if let i = CommandLine.arguments.firstIndex(of: "--default-viewer"), CommandLine.arguments.count > i + 1 {
+  let app = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+  let types = [
+    "photos": ["public.jpeg", "public.png", "org.webmproject.webp", "public.heic", "public.heif", "com.compuserve.gif", "public.tiff"],
+    "videos": ["public.mpeg-4", "com.apple.quicktime-movie", "com.apple.m4v-video", "org.webmproject.webm", "org.matroska.mkv"],
+  ].mapValues { $0.compactMap { UTType($0) } }
+  let set = CommandLine.arguments.count > i + 2 ? types[CommandLine.arguments[i + 2]] ?? [] : []
+  Task {
+    if !set.isEmpty { LSRegisterURL(app as CFURL, true) }
+    for t in set {
+      do { try await NSWorkspace.shared.setDefaultApplication(at: app, toOpen: t) } catch { logErr("\(t.identifier): \(error.localizedDescription)") }
+    }
+    let id = Bundle(url: app)?.bundleIdentifier
+    let ours = types.mapValues { list in
+      id != nil && !list.isEmpty && list.allSatisfy { t in
+        NSWorkspace.shared.urlForApplication(toOpen: t).flatMap { Bundle(url: $0)?.bundleIdentifier } == id
+      }
+    }
+    emit(ours)
+    exit(0)
+  }
+  RunLoop.main.run()
 }
 
 // MARK: - devices

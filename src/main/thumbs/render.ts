@@ -73,6 +73,12 @@ export async function renderThumbAndPreview(
   }
 }
 
+/** Remove a temporary picture made for decoding; anything else is refused. */
+export async function removeTemp(path: string): Promise<void> {
+  if (!/[\\/]picx-[\w-]+\.jpg$/.test(path) || !path.startsWith(tmpdir())) throw new Error(`not a picx temporary file: ${path}`)
+  await rm(path, { force: true })
+}
+
 const fullresInflight = new Map<string, Promise<boolean>>()
 
 /**

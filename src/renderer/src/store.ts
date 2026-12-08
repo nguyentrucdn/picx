@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { MediaItem, MediaQuery } from '@shared/types'
 import { loadGroupSimilar, saveGroupSimilar } from './lib/groupPref'
+import { loadThumbSize, saveThumbSize } from './lib/thumbPref'
 
 export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'trash' | 'settings' | 'phone'
 
@@ -10,6 +11,10 @@ export interface AppState {
   title: string
   selection: Set<number>
   viewerIndex: number | null
+  /** The photo the viewer must show first, when its file was opened from outside picx; `seq` is new each time. */
+  viewerTarget: { id: number; seq: number } | null
+  /** Show a photo in the viewer, over its folder. */
+  showMedia(id: number): Promise<void>
   /** Group opened in the Similar view. */
   openGroupId: number | null
   /** Similar view shows all groups (true) or only those needing review (false). */
@@ -40,6 +45,9 @@ export interface AppState {
   setSearch(token: number | undefined): void
   /** Show one photo per group of similar photos (the best pick), or every photo. */
   setGroupSimilar(on: boolean): void
+  /** Thumbnail size in every grid. */
+  thumbSize: number
+  setThumbSize(n: number): void
   select(ids: number[], mode: 'replace' | 'toggle' | 'add'): void
   clearSelection(): void
   openViewer(index: number): void
@@ -68,6 +76,7 @@ export const useApp = create<AppState>((set) => ({
   title: 'Library',
   selection: new Set(),
   viewerIndex: null,
+  viewerTarget: null,
   openGroupId: null,
   similarAll: false,
   editing: null,
@@ -106,6 +115,11 @@ export const useApp = create<AppState>((set) => ({
   setQuery: (patch) => set((s) => ({ query: { ...s.query, ...('text' in patch ? { search: undefined } : {}), ...patch }, selection: new Set() })),
   // First results only add photos below; later ones can take photos off the screen, and the selection with them.
   setSearch: (token) => set((s) => ({ query: { ...s.query, search: token }, selection: s.query.search == null ? s.selection : new Set() })),
+  thumbSize: loadThumbSize(),
+  setThumbSize: (n) => {
+    saveThumbSize(n)
+    set({ thumbSize: n })
+  },
   setGroupSimilar: (on) => {
     saveGroupSimilar(on)
     set((s) => ({ query: { ...s.query, stacks: on }, selection: new Set() }))
@@ -121,8 +135,24 @@ export const useApp = create<AppState>((set) => ({
       return { selection: next }
     }),
   clearSelection: () => set({ selection: new Set() }),
-  openViewer: (index) => set({ viewerIndex: index }),
-  closeViewer: () => set({ viewerIndex: null }),
+  openViewer: (index) => set({ viewerIndex: index, viewerTarget: null }),
+  closeViewer: () => set({ viewerIndex: null, viewerTarget: null }),
+  showMedia: async (id) => {
+    const loc = await window.picx.locateMedia(id)
+    if (!loc) return
+    const query = folderQuery(loc.folderId, loc.dir)
+    const at = await window.picx.mediaPosition(query, id)
+    set((s) => ({
+      view: 'folders',
+      query,
+      title: loc.dir.length > 1 ? loc.dir.slice(0, -1) : loc.dir,
+      selection: new Set(),
+      reviewFrom: null,
+      focusId: null,
+      viewerIndex: Math.max(0, at),
+      viewerTarget: { id, seq: (s.viewerTarget?.seq ?? 0) + 1 }
+    }))
+  },
   focusId: null,
   showFolderOf: async (id) => {
     const loc = await window.picx.locateMedia(id)

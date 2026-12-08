@@ -4,6 +4,8 @@ import { pathToFileURL } from 'url'
 import type { Db } from './db/db'
 import { faceCrop } from './faceCrop'
 import { resolveMediaUrl, type ProbeTokens } from './mediaUrl'
+import type { QuickFiles } from './quick'
+import { makeQuickThumb } from './quickThumb'
 import { makeFullRes } from './thumbs/render'
 
 export function registerSchemePrivileges(): void {
@@ -12,18 +14,18 @@ export function registerSchemePrivileges(): void {
   ])
 }
 
-export function handlePicxProtocol(db: Db, userData: string, tokens: ProbeTokens): void {
+export function handlePicxProtocol(db: Db, userData: string, tokens: ProbeTokens, quick: QuickFiles): void {
   protocol.handle('picx', async (req) => {
     const face = /^picx:\/\/face\/(\d+)/.exec(req.url)
     if (face) {
       const jpg = await faceCrop(db, userData, Number(face[1]))
       return jpg ? new Response(new Uint8Array(jpg), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-cache' } }) : new Response('Not found', { status: 404 })
     }
-    const resolved = resolveMediaUrl(db, userData, req.url, tokens)
+    const resolved = quick.resolve(req.url) ?? resolveMediaUrl(db, userData, req.url, tokens)
     if (!resolved) return new Response('Not found', { status: 404 })
     let r: { file: string; mime: string } = resolved
     if (!existsSync(r.file)) {
-      if (resolved.generateFrom && (await makeFullRes(resolved.generateFrom, resolved.file))) r = resolved
+      if (resolved.generateFrom && (await (resolved.thumb ? makeQuickThumb : makeFullRes)(resolved.generateFrom, resolved.file))) r = resolved
       else if (resolved.fallback && existsSync(resolved.fallback.file)) r = resolved.fallback
       else return new Response('Not found', { status: 404 })
     }

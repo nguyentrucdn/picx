@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings } from '@shared/types'
 import { Confirm } from './Confirm'
+import { DefaultViewerSettings } from './DefaultViewerSettings'
 import { UpdateActions, updateText, useUpdateStatus } from './UpdateBanner'
 
 function size(n: number): string {
@@ -75,6 +76,7 @@ export function SettingsView(): React.JSX.Element {
               testId="set-find-people"
             />
           </section>
+          <DefaultViewerSettings />
           <section>
             <h2>Privacy</h2>
             <p className="muted">picx sends no usage data. Your photos and everything derived from them stay on this computer.</p>
