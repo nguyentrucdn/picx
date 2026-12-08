@@ -191,7 +191,8 @@ export type UpdateState =
   | { state: 'ready'; version: string }
   | { state: 'error'; message: string }
 
-export type PhoneState = 'locked' | 'untrusted' | 'needs-archive' | 'archive-unavailable' | 'copying' | 'ready'
+/** checking: finding out what's on the phone, so it isn't known yet whether everything is copied. */
+export type PhoneState = 'locked' | 'untrusted' | 'needs-archive' | 'archive-unavailable' | 'checking' | 'copying' | 'ready'
 
 export type PhoneKind = 'iphone' | 'android'
 

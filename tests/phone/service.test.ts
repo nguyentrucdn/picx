@@ -106,6 +106,32 @@ describe.runIf(posix)('PhoneService (fake phone)', () => {
     expect(files(archive)).toHaveLength(4)
   })
 
+  test('"ready" is never shown before everything is copied: not while the list is read, nor as copying starts', async () => {
+    const db = memDb()
+    const dir = await phoneDir()
+    const archive = join(await tmpDir(), 'iPhone')
+    const early: string[] = []
+    const watch = (s: PhoneService): PhoneService => {
+      s.on('status', (l: PhoneStatus[]) => {
+        if (l[0]?.state === 'ready' && files(archive).filter((f) => !f.includes('picx-part')).length < 4) early.push(JSON.stringify(l[0]))
+      })
+      return s
+    }
+    const s = watch(start(db, dir))
+    const p = await until(s, (p) => p?.state === 'needs-archive')
+    await s.setArchive(p!.id, archive)
+    await until(s, (p) => p?.state === 'ready')
+    expect(files(archive)).toHaveLength(4)
+    await s.stop()
+    // again, with the folder already known: connected, but its photos not listed yet
+    const t = start(db, dir)
+    const states: string[] = []
+    t.on('status', (l: PhoneStatus[]) => states.push(l[0]?.state))
+    await until(t, (p) => p?.state === 'ready')
+    expect(early).toEqual([])
+    expect(states[0]).toBe('checking')
+  })
+
   test('a photo the library already has is linked, not copied', async () => {
     const db = memDb()
     const dir = await phoneDir()

@@ -286,7 +286,10 @@ export class PhoneService extends EventEmitter {
       d.rerun = true
       return
     }
-    d.running = this.copyRun(d).finally(() => {
+    d.done = 0
+    d.total = 0
+    // Started after `running` is set: the statuses it sends must not say that nothing is going on.
+    d.running = Promise.resolve().then(() => this.copyRun(d)).finally(() => {
       d.running = null
       if (d.rerun && this.devices.get(d.key) === d) {
         d.rerun = false
@@ -424,7 +427,7 @@ export class PhoneService extends EventEmitter {
         ? 'locked'
         : d.device === 'untrusted'
           ? 'untrusted'
-          : (this.archiveState(d) ?? (d.running && d.total ? 'copying' : 'ready'))
+          : (this.archiveState(d) ?? (d.running ? (d.total ? 'copying' : 'checking') : d.catalog ? 'ready' : 'checking'))
     return {
       id: d.phone.id,
       name: d.phone.name,

@@ -17,6 +17,8 @@ export function phoneLine(p: PhoneStatus): string {
       return 'Choose a folder'
     case 'archive-unavailable':
       return 'Folder not available'
+    case 'checking':
+      return 'Checking for new photos…'
     case 'copying':
       return `Copying ${p.done.toLocaleString()} of ${p.total.toLocaleString()}…`
     default:
@@ -97,6 +99,7 @@ export function PhoneView(props: { onLibraryChanged(): void }): React.JSX.Elemen
             <button onClick={() => void choose(null)}>Choose a new folder…</button>
           </div>
         )}
+        {p.state === 'checking' && <div className="phone-state">Checking for new photos…</div>}
         {p.state === 'copying' && (
           <div className="phone-state">
             <p data-testid="phone-progress">
