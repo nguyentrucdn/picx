@@ -3,7 +3,7 @@ import type { MediaItem, MediaQuery } from '@shared/types'
 import { loadGroupSimilar, saveGroupSimilar } from './lib/groupPref'
 import { loadThumbSize, saveThumbSize } from './lib/thumbPref'
 
-export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'trash' | 'settings' | 'phone'
+export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'trash' | 'settings' | 'phone' | 'sync'
 
 export interface AppState {
   view: View

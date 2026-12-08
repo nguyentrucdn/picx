@@ -247,5 +247,20 @@ export const migrations: Migration[] = [
   );
   CREATE INDEX person_excluded_media ON person_excluded(media_id);
   CREATE INDEX person_excluded_face ON person_excluded(face_id);
+  `,
+  // Sync to phone, by content: 'existing' was there when its folder was chosen, so isn't sent; 'waiting' was downloaded
+  // but not confirmed; 'sent' is on the phone. sha256 is of the bytes sent (a finished copy, for an edited photo).
+  `
+  CREATE TABLE phone_sent (
+    content_hash TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('existing','waiting','sent')),
+    sha256 TEXT,
+    tries INTEGER NOT NULL DEFAULT 0,
+    sent_at INTEGER,
+    PRIMARY KEY (content_hash, size)
+  );
+  CREATE INDEX phone_sent_sha ON phone_sent(sha256);
+  CREATE INDEX phone_items_content ON phone_items(content_hash, size);
   `
 ]

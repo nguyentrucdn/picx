@@ -32,6 +32,7 @@ import { listTrashLog, trashMedia, trashSummary } from './trash'
 import { trashItem } from './trashItem'
 import type { ContentSearch } from './contentSearch'
 import type { PhoneService } from './phone/service'
+import type { PhoneSync } from './phone/sync'
 import { saveFrame } from './video/frame'
 import type { VideoEditor } from './video/edit'
 
@@ -49,6 +50,7 @@ export interface IpcHooks {
   canSelfUpdate?(): boolean
   updates?: UpdateService
   phones?: PhoneService
+  sync?: PhoneSync
   search?: ContentSearch
   video?: VideoEditor
   onVideoProgress?(done: number): void
@@ -56,6 +58,10 @@ export interface IpcHooks {
 
 export function registerIpc(svc: LibraryService, analysis: AnalysisService, extra: Handlers = {}, hooks: IpcHooks = {}): void {
   const db = svc.db
+  const sync = (): PhoneSync => {
+    if (!hooks.sync) throw new Error(USER_ERRORS.notFound)
+    return hooks.sync
+  }
   const exported = new Set<string>()
   const chosenDirs = new Set<string>()
   const pathOf = (id: number): string => {
@@ -98,6 +104,15 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     copyAgain: (phoneId) => hooks.phones?.copyAgain(phoneId) ?? Promise.resolve(),
     phoneRemovals: (phoneId) => hooks.phones?.removals(phoneId) ?? [],
     removeFromPhone: (phoneId, itemIds) => hooks.phones?.removeFromPhone(phoneId, itemIds) ?? Promise.resolve({ removed: 0, skipped: [] }),
+    phoneSync: () => sync().state(),
+    setPhoneSync: (on) => (on ? sync().turnOn() : sync().turnOff()),
+    setPhoneSyncFolder: (path, on) => {
+      if (on && !listFolders(db).some((f) => f.path === path)) throw new Error(USER_ERRORS.notFound)
+      sync().setFolder(path, on)
+    },
+    phoneSyncExisting: () => sync().sendExisting(),
+    phoneSyncNewCode: () => sync().newCode(),
+    phoneSyncRendered: (id, version, png) => sync().rendered(id, version, png),
     queryMedia: (q, offset, limit) => listMedia(db, q, offset, Math.min(limit, 2000)),
     searchContent: (text) => hooks.search?.search(text) ?? Promise.resolve({ token: null, unanalyzed: 0 }),
     countMedia: (q) => countMedia(db, q),

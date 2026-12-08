@@ -403,3 +403,13 @@ label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13
 .swatches { display: flex; gap: 6px; margin-bottom: 8px; }
 .swatches button { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid #3a3b40; }
 .swatches button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+
+/* Sync to phone */
+.sync-screen .phone-body { overflow-y: auto; min-height: 0; }
+.sync-screen h2 { font-size: 14px; margin: 0 0 10px; }
+.sync-screen .muted { color: var(--text-3); font-size: 12px; }
+.sync-screen ol { margin: 0 0 10px; padding-left: 20px; line-height: 1.7; }
+.sync-folder { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.sync-setup { display: flex; gap: 20px; align-items: center; }
+.sync-setup .qr { width: 220px; height: 220px; flex: none; border-radius: 8px; }
+.sync-actions { display: flex; gap: 8px; }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { LibraryStatus } from '@shared/api'
-import type { Folder, PhoneStatus } from '@shared/types'
+import type { Folder, PhoneStatus, PhoneSyncState } from '@shared/types'
 
 /** Re-run `load` whenever the library changes; returns its latest result. */
 export function useLibraryData<T>(load: () => Promise<T>, deps: unknown[], initial: T): [T, () => void] {
@@ -44,4 +44,22 @@ export function usePhones(): PhoneStatus[] {
     }
   }, [])
   return phones
+}
+
+/** Sync to phone, live; with `every`, also asked for that often (ms). */
+export function usePhoneSync(every?: number): PhoneSyncState | null {
+  const [state, setState] = useState<PhoneSyncState | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = (): void => void window.picx.phoneSync().then((s) => live && setState(s))
+    load()
+    const timer = every ? setInterval(load, every) : undefined
+    const off = window.picx.onPhoneSync(setState)
+    return () => {
+      live = false
+      clearInterval(timer)
+      off()
+    }
+  }, [every])
+  return state
 }

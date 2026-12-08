@@ -1,6 +1,6 @@
 import type {
   Album, AppSettings, DefaultViewer, UserPreset, VideoEdit, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
-  MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, Strictness, TimelineBucket, TrashLogEntry, TrashResult
+  MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, PhoneSyncState, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { EditParams } from './edits'
 
@@ -129,6 +129,16 @@ export interface PicxInvokeApi {
   phoneRemovals(phoneId: number): Promise<PhoneRemoval[]>
   /** Permanently delete these photos from the connected phone (after checking each one is the photo picx copied). */
   removeFromPhone(phoneId: number, itemIds: number[]): Promise<PhoneRemovalResult>
+  /** Send to phone (a page on the iPhone, opened by QR code, saves new photos over Wi-Fi). */
+  phoneSync(): Promise<PhoneSyncState>
+  setPhoneSync(on: boolean): Promise<void>
+  setPhoneSyncFolder(path: string, on: boolean): Promise<void>
+  /** Also send what the chosen folders held when they were chosen. */
+  phoneSyncExisting(): Promise<void>
+  /** A new QR code; phones set up with the old one can no longer connect. */
+  phoneSyncNewCode(): Promise<void>
+  /** The finished copy (PNG) of an edited photo to send, or null if it couldn't be rendered. */
+  phoneSyncRendered(id: number, version: number, png: Uint8Array | null): Promise<void>
   getPathForFile(file: File): string
   /** The library photo to show because the user opened its file (once). */
   takeShowMedia(): Promise<number | null>
@@ -167,6 +177,7 @@ export interface PicxEventsApi {
   onGroupsChanged(cb: () => void): () => void
   onUpdateStatus(cb: (s: UpdateState) => void): () => void
   onPhoneStatus(cb: (s: PhoneStatus[]) => void): () => void
+  onPhoneSync(cb: (s: PhoneSyncState) => void): () => void
   onQuick(cb: () => void): () => void
   onVideoProgress(cb: (done: number) => void): () => void
   onShowMedia(cb: () => void): () => void
@@ -187,6 +198,7 @@ export const INVOKE_METHODS = [
   'getUpdateStatus', 'checkForUpdates', 'downloadUpdate', 'installUpdate', 'openReleasePage',
   'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder',
   'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone', 'searchContent',
+  'phoneSync', 'setPhoneSync', 'setPhoneSyncFolder', 'phoneSyncExisting', 'phoneSyncNewCode', 'phoneSyncRendered',
   'listCollections', 'saveSearch', 'renameCollection', 'setCollectionHidden', 'deleteCollection', 'excludeFromCollection',
   'putBackInCollection', 'refreshCollections',
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
@@ -203,6 +215,7 @@ export const EVT_ANALYSIS_STATUS = 'picx:event:analysisStatus'
 export const EVT_GROUPS_CHANGED = 'picx:event:groupsChanged'
 export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
 export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
+export const EVT_PHONE_SYNC = 'picx:event:phoneSync'
 export const EVT_VIDEO_PROGRESS = 'picx:event:videoProgress'
 export const EVT_QUICK = 'picx:event:quick'
 export const EVT_SHOW_MEDIA = 'picx:event:showMedia'

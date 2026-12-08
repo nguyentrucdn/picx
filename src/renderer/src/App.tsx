@@ -13,11 +13,14 @@ import { SimilarView } from './components/SimilarView'
 import { TrashLogView } from './components/TrashLogView'
 import { StatusBar } from './components/StatusBar'
 import { PhoneView } from './components/PhoneView'
+import { SyncView } from './components/SyncView'
 import { useFolders } from './lib/hooks'
+import { useSyncRendering } from './lib/syncRendering'
 import { useApp } from './store'
 
 function App(): React.JSX.Element {
   const [folders, reload] = useFolders()
+  useSyncRendering()
   const view = useApp((s) => s.view)
   const editing = useApp((s) => s.editing)
   const editingVideo = useApp((s) => s.editingVideo)
@@ -34,6 +37,7 @@ function App(): React.JSX.Element {
 
   let content: React.JSX.Element
   if (view === 'phone') content = <PhoneView onLibraryChanged={reload} />
+  else if (view === 'sync') content = <SyncView />
   else if (folders === null) content = <div className="main" />
   else if (folders.length === 0) content = <div className="main"><Onboarding onAdded={reload} /></div>
   else if (view === 'folders')

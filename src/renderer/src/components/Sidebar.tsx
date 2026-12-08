@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useGroupsVersion } from '../lib/analysis'
-import { usePhones } from '../lib/hooks'
+import { usePhones, usePhoneSync } from '../lib/hooks'
 import { phoneLine } from './PhoneView'
+import { syncLine } from '../lib/syncLine'
 import { useApp, type View } from '../store'
 
 const ITEMS: { view: View; label: string; icon: string }[] = [
@@ -19,6 +20,7 @@ export function Sidebar(): React.JSX.Element {
   const phoneId = useApp((s) => s.phoneId)
   const showPhone = useApp((s) => s.showPhone)
   const phones = usePhones()
+  const sync = usePhoneSync()
   const setView = useApp((s) => s.setView)
   const groupsVersion = useGroupsVersion()
   const [toReview, setToReview] = useState(0)
@@ -38,7 +40,7 @@ export function Sidebar(): React.JSX.Element {
           )}
         </button>
       ))}
-      {phones.length > 0 && <div className="nav-section">Devices</div>}
+      <div className="nav-section">Devices</div>
       {phones.map((p) => (
         <button
           key={p.id}
@@ -55,6 +57,13 @@ export function Sidebar(): React.JSX.Element {
           {p.pendingRemovals > 0 && <span className="count">{p.pendingRemovals.toLocaleString()}</span>}
         </button>
       ))}
+      <button className={`nav phone-nav ${view === 'sync' ? 'active' : ''}`} onClick={() => setView('sync')} data-testid="sync-nav">
+        <span>⇄</span>
+        <span className="phone-nav-text">
+          Send to phone
+          {sync?.on && <small>{syncLine(sync)}</small>}
+        </span>
+      </button>
     </nav>
   )
 }

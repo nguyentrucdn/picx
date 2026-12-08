@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
-  INVOKE_METHODS, channel, EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_STATUS, EVT_UPDATE_STATUS, EVT_PHONE_STATUS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_VIDEO_PROGRESS, type LibraryStatus,
+  INVOKE_METHODS, channel, EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_STATUS, EVT_UPDATE_STATUS, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_QUICK, EVT_SHOW_MEDIA, EVT_VIDEO_PROGRESS, type LibraryStatus,
   type PicxApi
 } from '@shared/api'
-import type { AnalysisStatus, PhoneStatus, UpdateState } from '@shared/types'
+import type { AnalysisStatus, PhoneStatus, PhoneSyncState, UpdateState } from '@shared/types'
 
 const api: Record<string, unknown> = {}
 for (const m of INVOKE_METHODS) api[m] = (...args: unknown[]) => ipcRenderer.invoke(channel(m), ...args)
@@ -20,6 +20,7 @@ api.onAnalysisStatus = (cb: (s: AnalysisStatus) => void) => subscribe(EVT_ANALYS
 api.onGroupsChanged = (cb: () => void) => subscribe(EVT_GROUPS_CHANGED, cb)
 api.onUpdateStatus = (cb: (s: UpdateState) => void) => subscribe(EVT_UPDATE_STATUS, cb)
 api.onPhoneStatus = (cb: (s: PhoneStatus[]) => void) => subscribe(EVT_PHONE_STATUS, cb)
+api.onPhoneSync = (cb: (s: PhoneSyncState) => void) => subscribe(EVT_PHONE_SYNC, cb)
 api.onVideoProgress = (cb: (done: number) => void) => subscribe(EVT_VIDEO_PROGRESS, cb)
 api.onQuick = (cb: () => void) => subscribe(EVT_QUICK, cb)
 api.onShowMedia = (cb: () => void) => subscribe(EVT_SHOW_MEDIA, cb)

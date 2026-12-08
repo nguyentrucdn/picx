@@ -5,7 +5,7 @@ import { basename, dirname, join, parse, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
-import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
+import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
 import { AnalysisService } from './analysis'
 import { copyPicture } from './clipboard'
 import { copyPng, printJpeg } from './copyImage'
@@ -32,6 +32,9 @@ import { VideoEditor } from './video/edit'
 import { createVideoProber } from './video/probe'
 import { resolveHelperCommand } from './phone/helper'
 import { PhoneService } from './phone/service'
+import { editedThumbPath, thumbPath } from './paths'
+import { lanAddress, PhoneSync } from './phone/sync'
+import { networkInterfaces } from 'os'
 import { FolderOverlapError, listFolders } from './library/folders'
 import { getById } from './library/media'
 import { spawn } from 'child_process'
@@ -80,6 +83,7 @@ let engine: EngineSupervisor | null = null
 let analysis: AnalysisService | null = null
 let updates: UpdateService | null = null
 let phones: PhoneService | null = null
+let sync: PhoneSync | null = null
 let libraryWin: BrowserWindow | null = null
 let quickWin: BrowserWindow | null = null
 let quickTmp: string | null = null
@@ -164,7 +168,7 @@ app.whenReady().then(async () => {
   service.thumbs.on('progress', (remaining: number) => {
     if (remaining === 0) analysis?.onThumbsDrained()
   })
-  // Updates (§5.1): the only network call, off when the user turns it off; never in dev builds.
+  // Updates (§5.1): the only internet connection, off when the user turns it off; never in dev builds.
   let selfUpdateFlag = false
   try {
     selfUpdateFlag = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).picxSelfUpdate === true
@@ -203,6 +207,22 @@ app.whenReady().then(async () => {
   phones.on('status', (s) => broadcast(EVT_PHONE_STATUS, s))
   service.on('changed', () => phones?.libraryChanged())
 
+  sync = new PhoneSync({
+    db,
+    tempDir: quickTmp,
+    thumb: (hash, edit) => [...(edit != null ? [editedThumbPath(userData, hash, edit)] : []), thumbPath(userData, hash)].find((f) => existsSync(f)) ?? null,
+    address: () => lanAddress(networkInterfaces())
+  })
+  sync.on('status', (s) => broadcast(EVT_PHONE_SYNC, s))
+  // The library changes many times during a scan; once in a while is enough.
+  let syncTimer: NodeJS.Timeout | null = null
+  service.on('changed', () => {
+    syncTimer ??= setTimeout(() => {
+      syncTimer = null
+      if (sync?.isOn) sync.changed()
+    }, 1500)
+  })
+
   // Scanning, analysis, phones and updates wait for the library window, so a photo opened from elsewhere shows at once.
   let started = false
   const startServices = async (): Promise<void> => {
@@ -212,6 +232,7 @@ app.whenReady().then(async () => {
     analysis?.start()
     updates?.start()
     phones?.start()
+    void sync?.start()
   }
   openLibrary = () => {
     if (libraryWin) return focusWindow(libraryWin)
@@ -332,7 +353,7 @@ app.whenReady().then(async () => {
       openLibrary: () => openLibrary?.(),
       defaultViewer: (set) => defaultViewer(helperPath, set)
     },
-    { updates, canSelfUpdate: () => selfUpdate, phones, search: new ContentSearch(db, engine), video: videoEditor, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
+    { updates, canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), video: videoEditor, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
   )
   if (received.length) openFiles([...new Set(received.splice(0))])
   else openLibrary()
@@ -357,5 +378,6 @@ app.on('before-quit', () => {
   analysis?.dispose()
   updates?.stop()
   void phones?.stop()
+  void sync?.stop()
   void engine?.dispose()
 })

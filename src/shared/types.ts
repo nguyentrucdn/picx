@@ -272,3 +272,22 @@ export interface VideoEdit {
   turns: number
   mute: boolean
 }
+
+/** Sync to phone: new photos and videos in the chosen folders go to the user's iPhone. */
+export interface PhoneSyncState {
+  on: boolean
+  error: string | null
+  /** The address in the QR code; null while the phone can't connect. */
+  url: string | null
+  folders: string[]
+  waiting: number
+  /** Items the chosen folders held when they were chosen, which aren't sent unless asked. */
+  existing: number
+  /** New items that can't be sent: formats iPhones can't show, edits that couldn't be rendered. */
+  unsupported: number
+  sent: number
+  /** When the phone last asked what is waiting. */
+  lastSync: number | null
+  /** An edited photo whose finished copy the window must render. */
+  toRender: { id: number; version: number } | null
+}

@@ -1,4 +1,5 @@
 import { spawn } from 'child_process'
+import { createHash } from 'crypto'
 import { existsSync, readdirSync, statSync } from 'fs'
 import { mkdir, readFile, rename, rm, utimes, writeFile } from 'fs/promises'
 import { join, resolve } from 'path'
@@ -149,6 +150,24 @@ describe.runIf(posix)('PhoneService (fake phone)', () => {
     const linked = listItems(db, p!.id).find((i) => i.files[0].name === 'IMG_8756.JPG')!
     expect(linked).toMatchObject({ state: 'linked', mediaPath: join(old, 'from-last-year.jpg') })
     expect(linked.mediaId).toBe(getByPath(db, join(old, 'from-last-year.jpg'))!.id)
+  })
+
+  test('the finished copy of an edited photo that picx sent is linked to it, not copied back', async () => {
+    const db = memDb()
+    const dir = await phoneDir()
+    const old = await tmpDir()
+    await makeJpeg(join(old, 'mine.jpg'), { color: '#abcdef' })
+    await scanFolder(db, addFolder(db, old).folder)
+    const mine = getByPath(db, join(old, 'mine.jpg'))!
+    const sha = createHash('sha256').update(await readFile(join(dir, '202611_a/IMG_8756.JPG'))).digest('hex')
+    db.prepare("INSERT INTO phone_sent (content_hash, size, state, sha256, tries) VALUES (?, ?, 'sent', ?, 1)").run(mine.contentHash, mine.size, sha)
+    const archive = join(await tmpDir(), 'iPhone')
+    const s = start(db, dir)
+    const p = await until(s, (p) => p?.state === 'needs-archive')
+    await s.setArchive(p!.id, archive)
+    await until(s, (p) => p?.state === 'ready' && p.done === 2)
+    expect(files(archive)).not.toContain('2026-11/IMG_8756.JPG')
+    expect(listItems(db, p!.id).find((i) => i.files[0].name === 'IMG_8756.JPG')).toMatchObject({ state: 'linked', mediaId: mine.id })
   })
 
   test('a photo with several files is copied whole even if the library has its edited version', async () => {

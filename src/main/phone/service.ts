@@ -11,6 +11,7 @@ import { RpcClient } from '../engine/rpc'
 import { contentHash } from '../scan/hash'
 import { freeName, groupAssets, isPhonePhoto, monthFolder, partPath, removeOwnPart, type Asset } from './archive'
 import type { CatalogEvent, CatalogFile, DeviceEvent, DeviceState } from './protocol'
+import { sentFrom } from './sync'
 import {
   getItem,
   getItemById,
@@ -376,7 +377,10 @@ export class PhoneService extends EventEmitter {
       const primary = parts.find((p) => p.file === a.primary)!
       // Link instead of copying only a single-file item: for a photo with several files (edit, original, Live video,
       // edit files) the library copy of one of them is not an archive of the rest.
-      const match = a.files.length === 1 ? await this.libraryMatch(a.primary.size, sha256[a.primary.name], archive) : null
+      const single = a.files.length === 1
+      // What "Sync to phone" put there isn't a new photo, even when it is the finished copy of an edited one.
+      const sent = single ? sentFrom(this.deps.db, sha256[a.primary.name]) : null
+      const match = sent?.path ?? (single ? await this.libraryMatch(a.primary.size, sha256[a.primary.name], archive) : null)
       if (match) {
         await Promise.all(parts.map((p) => removeOwnPart(p.part)))
         recordCopied(this.deps.db, d.phone.id, this.keyOf(a), {
@@ -384,8 +388,8 @@ export class PhoneService extends EventEmitter {
           sha256,
           mediaPath: match,
           state: 'linked',
-          contentHash: await contentHash(match, a.primary.size),
-          size: a.primary.size
+          contentHash: sent?.contentHash ?? (await contentHash(match, a.primary.size)),
+          size: sent?.size ?? a.primary.size
         })
         return 'linked'
       }
