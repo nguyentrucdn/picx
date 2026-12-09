@@ -12,6 +12,9 @@ export interface LibraryStatus {
 }
 
 /** Methods exposed to the renderer as window.picx (invoke-style, all async). */
+/** An entry of a right-click menu: a separator, or something to choose. */
+export type MenuEntry = { separator: true } | { id: string; label: string; enabled?: boolean; submenu?: MenuEntry[] }
+
 export interface PicxInvokeApi {
   addFolder(): Promise<Folder | null>
   addFolderPath(path: string): Promise<Folder>
@@ -161,6 +164,12 @@ export interface PicxInvokeApi {
   /** Copy a library photo's original, or an edited one already rendered. */
   copyMedia(id: number): Promise<void>
   copyPng(png: Uint8Array): Promise<void>
+  /** Copy library items as files, to paste in Finder, File Explorer or another app: originals, or what prepareCopy made. */
+  copyFiles(items: { id: number; prepared?: string }[]): Promise<void>
+  /** A copy of an edited photo, from its rendering, for copyFiles: names it. */
+  prepareCopy(id: number, png: Uint8Array): Promise<string>
+  /** The system's own menu, here and now: what was chosen, or null. */
+  popupMenu(items: MenuEntry[]): Promise<string | null>
   /** A photo as a JPEG to print, as shown: turned this many quarters, or a library photo's original. */
   quickPrintable(token: string, turns: number): Promise<Uint8Array>
   printable(id: number): Promise<Uint8Array>
@@ -206,7 +215,7 @@ export const INVOKE_METHODS = [
   'putBackInCollection', 'refreshCollections',
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
   'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
-  'copyMedia', 'copyPng', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
+  'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]

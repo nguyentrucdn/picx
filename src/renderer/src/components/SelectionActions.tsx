@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MediaItem } from '@shared/types'
 import { useGroupsVersion } from '../lib/analysis'
 import { useLibraryData } from '../lib/hooks'
 import { errorText, useApp } from '../store'
-import { useNote } from '../lib/useNote'
+import { isCopyKey, useNote } from '../lib/useNote'
+import { copyItems } from '../lib/copyFiles'
+import { FILE_MANAGER } from '../lib/fileManager'
+import { showMenu, TILE_MENU, type MenuAction } from '../lib/contextMenu'
+import type { MenuEntry } from './MoreMenu'
 import { EditActions } from './EditActions'
 import { TrashDialog } from './TrashDialog'
 
@@ -15,7 +19,6 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const removedFrom = useApp((s) => s.query.removedFrom)
   const personId = useApp((s) => s.query.personId)
   const removedFromPerson = useApp((s) => s.query.removedFromPerson)
-  const grouping = useApp((s) => !!s.query.stacks)
   const clear = useApp((s) => s.clearSelection)
   const openEditor = useApp((s) => s.openEditor)
   const [menu, setMenu] = useState(false)
@@ -25,6 +28,10 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const ref = useRef<HTMLDivElement>(null)
   const [trashing, setTrashing] = useState<number[] | null>(null)
   const [note, showNote] = useNote()
+  const copy = useCallback(
+    (ids: number[]) => void copyItems(ids, showNote).catch((e) => showNote(`They couldn’t be copied. ${errorText(e)}`)),
+    [showNote]
+  )
   // The single selected photo, when it is in a group of similar photos.
   const single = selection.size === 1 ? [...selection][0] : null
   const groupsVersion = useGroupsVersion()
@@ -43,21 +50,91 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const [joinable, setJoinable] = useState<MediaItem[]>([])
   useEffect(() => {
     setJoinable([])
-    if (selection.size < 2 || selection.size > 50) return
     let alive = true
-    void (async () => {
-      if (!(await window.picx.canEditVideo())) return
-      const list = await Promise.all([...selection].map((id) => window.picx.getMedia(id)))
-      if (alive && list.every((m) => m?.kind === 'video')) setJoinable((list as MediaItem[]).sort((a, b) => a.takenAt - b.takenAt))
-    })()
+    void joinableOf([...selection]).then((l) => alive && setJoinable(l))
     return () => {
       alive = false
     }
   }, [selection])
 
+  // What the bar's buttons do, to any items: shared with the right-click menu.
+  const after = (p: Promise<unknown>): void => void p.then(clear).catch((e) => showNote(errorText(e)))
+  const act = {
+    removeFromAlbum: (ids: number[]) => after(window.picx.removeFromAlbum(useApp.getState().query.albumId!, ids)),
+    notInCollection: (ids: number[]) => after(window.picx.excludeFromCollection(useApp.getState().query.collectionId!, ids, !!useApp.getState().query.stacks)),
+    notThisPerson: (ids: number[]) => after(window.picx.excludeFromPerson(useApp.getState().query.personId!, ids, !!useApp.getState().query.stacks)),
+    putBack: (ids: number[]) => {
+      const q = useApp.getState().query
+      after(q.removedFromPerson != null ? window.picx.putBackInPerson(q.removedFromPerson, ids) : window.picx.putBackInCollection(q.removedFrom!, ids))
+    },
+    groupTogether: (ids: number[]) => after(window.picx.groupTogether(ids)),
+    join: (videos: MediaItem[]) => useApp.setState({ editingVideo: videos[0], joining: videos.slice(1) }),
+    analyse: (ids: number[]) => void window.picx.analyze({ kind: 'ids', ids }, 'full'),
+    addTo: (albumId: number, ids: number[]) => void window.picx.addToAlbum(albumId, ids).catch((e) => showNote(errorText(e))),
+    newAlbum: () => {
+      setNewName('')
+      setMenu(true)
+    }
+  }
+  const actRef = useRef(act)
+  actRef.current = act
+  const editEntries = useRef<((ids: number[]) => MenuEntry[]) | null>(null)
+
+  const edit = useCallback(
+    async (id: number) => {
+      const m = await window.picx.getMedia(id)
+      if (m && m.kind === 'photo' && m.thumbState === 'ready') openEditor(m)
+      else if (m?.kind === 'video') {
+        if (await window.picx.canEditVideo()) useApp.setState({ editingVideo: m })
+        else showNote('Videos can only be edited on a Mac.')
+      }
+    },
+    [openEditor, showNote]
+  )
+
+  // A tile's right-click menu: what the bar offers for the selection.
+  useEffect(() => {
+    const onMenu = async (): Promise<void> => {
+      const ids = [...useApp.getState().selection]
+      if (!ids.length) return
+      const q = useApp.getState().query
+      const one = ids.length === 1
+      const act = actRef.current
+      const [albums, first, videos] = await Promise.all([window.picx.listAlbums(), one ? window.picx.getMedia(ids[0]) : null, joinableOf(ids)])
+      const s = (label: string, run: () => void): MenuAction => ({ label, run })
+      await showMenu([
+        s('Copy', () => copy(ids)),
+        one ? s('Edit', () => void edit(ids[0])) : null,
+        one ? s(`Show in ${FILE_MANAGER === 'file manager' ? 'file manager' : FILE_MANAGER}`, () => void window.picx.revealInFolder(ids[0])) : null,
+        'separator',
+        { label: 'Add to album', submenu: [...albums.map((a) => s(a.name, () => act.addTo(a.id, ids))), 'separator', s('New album…', act.newAlbum)] },
+        q.albumId != null ? s('Remove from album', () => act.removeFromAlbum(ids)) : null,
+        q.collectionId != null ? s('Not in this collection', () => act.notInCollection(ids)) : null,
+        q.personId != null ? s('Not this person', () => act.notThisPerson(ids)) : null,
+        q.removedFrom != null || q.removedFromPerson != null ? s('Put back', () => act.putBack(ids)) : null,
+        'separator',
+        ids.length > 1 ? s('Group together', () => act.groupTogether(ids)) : null,
+        first && first.groupSize > 1 ? s('Review group', () => useApp.getState().reviewGroupOf(first)) : null,
+        videos.length > 1 ? s('Join videos', () => act.join(videos)) : null,
+        'separator',
+        ...(editEntries.current?.(ids) ?? []).map((e): MenuAction => ({ label: e.label, enabled: !e.disabled, run: e.onClick })),
+        s('Analyse selection', () => act.analyse(ids)),
+        'separator',
+        s('Move to trash', () => setTrashing(ids))
+      ])
+    }
+    const listener = (): void => void onMenu()
+    window.addEventListener(TILE_MENU, listener)
+    return () => window.removeEventListener(TILE_MENU, listener)
+  }, [copy, edit])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || useApp.getState().viewerIndex != null || useApp.getState().editing || useApp.getState().editingVideo) return
+      if (isCopyKey(e) && useApp.getState().selection.size) {
+        e.preventDefault()
+        copy([...useApp.getState().selection])
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && useApp.getState().selection.size) {
         e.preventDefault()
         setTrashing([...useApp.getState().selection])
@@ -65,7 +142,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [copy])
 
   useEffect(() => {
     if (!menu) return
@@ -123,10 +200,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       </div>
       {albumId != null && (
         <button
-          onClick={async () => {
-            await window.picx.removeFromAlbum(albumId, ids)
-            clear()
-          }}
+          onClick={() => act.removeFromAlbum(ids)}
         >
           Remove from album
         </button>
@@ -134,10 +208,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       {collectionId != null && (
         <button
           title="Take out of this collection; the photos stay in your library"
-          onClick={async () => {
-            await window.picx.excludeFromCollection(collectionId, ids, grouping)
-            clear()
-          }}
+          onClick={() => act.notInCollection(ids)}
         >
           Not in this collection
         </button>
@@ -145,27 +216,20 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       {personId != null && (
         <button
           title="Take out of this person’s photos; the photos stay in your library"
-          onClick={async () => {
-            await window.picx.excludeFromPerson(personId, ids, grouping)
-            clear()
-          }}
+          onClick={() => act.notThisPerson(ids)}
         >
           Not this person
         </button>
       )}
       {(removedFrom != null || removedFromPerson != null) && (
         <button
-          onClick={async () => {
-            if (removedFromPerson != null) await window.picx.putBackInPerson(removedFromPerson, ids)
-            else await window.picx.putBackInCollection(removedFrom!, ids)
-            clear()
-          }}
+          onClick={() => act.putBack(ids)}
         >
           Put back
         </button>
       )}
       {ids.length > 1 && (
-        <button onClick={() => window.picx.groupTogether(ids).then(clear)} title="Put the selected photos in one similar group">
+        <button onClick={() => act.groupTogether(ids)} title="Put the selected photos in one similar group">
           Group together
         </button>
       )}
@@ -175,26 +239,22 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
         </button>
       )}
       {joinable.length > 1 && (
-        <button title="Make one video of these" onClick={() => useApp.setState({ editingVideo: joinable[0], joining: joinable.slice(1) })}>
+        <button title="Make one video of these" onClick={() => act.join(joinable)}>
           Join videos
         </button>
       )}
       {ids.length === 1 && (
         <button
           data-testid="edit-selection"
-          onClick={async () => {
-            const m = await window.picx.getMedia(ids[0])
-            if (m && m.kind === 'photo' && m.thumbState === 'ready') openEditor(m)
-            else if (m?.kind === 'video') {
-              if (await window.picx.canEditVideo()) useApp.setState({ editingVideo: m })
-              else showNote('Videos can only be edited on a Mac.')
-            }
-          }}
+          onClick={() => void edit(ids[0])}
         >
           Edit
         </button>
       )}
-      <EditActions ids={ids} note={showNote} extra={[{ label: 'Analyse selection', onClick: () => void window.picx.analyze({ kind: 'ids', ids }, 'full') }]} />
+      <button onClick={() => copy(ids)} title={`Copy, to paste as files in ${FILE_MANAGER === 'file manager' ? 'your file manager' : FILE_MANAGER} or another app (${navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'}C)`}>
+        Copy
+      </button>
+      <EditActions ids={ids} note={showNote} entries={editEntries} extra={[{ label: 'Analyse selection', onClick: () => act.analyse(ids) }]} />
       {note && (
         <div className="viewer-note app-note" role="status">
           {note}
@@ -215,4 +275,11 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       )}
     </div>
   )
+}
+
+/** The items, oldest first, when they are 2 to 50 videos and this computer can join them; otherwise none. */
+async function joinableOf(ids: number[]): Promise<MediaItem[]> {
+  if (ids.length < 2 || ids.length > 50 || !(await window.picx.canEditVideo())) return []
+  const list = await Promise.all(ids.map((id) => window.picx.getMedia(id)))
+  return list.every((m) => m?.kind === 'video') ? (list as MediaItem[]).sort((a, b) => a.takenAt - b.takenAt) : []
 }

@@ -6,6 +6,7 @@ import { buildRows, offsetOfItem, rowIndexOfItem } from '../lib/layout'
 import type { MediaPages } from '../lib/mediaPages'
 import { useApp } from '../store'
 import { Thumb } from './Thumb'
+import { TILE_MENU } from '../lib/contextMenu'
 
 const GAP = 4
 const PAD = 16
@@ -113,6 +114,18 @@ export function TimelineGrid(props: {
     [pages, select]
   )
 
+  // Right-click: on a tile outside the selection, that tile alone; then the selection bar shows its menu.
+  const onMenu = useCallback(
+    (index: number, item: MediaItem) => {
+      if (!useApp.getState().selection.has(item.id)) {
+        anchor.current = index
+        select([item.id], 'replace')
+      }
+      window.dispatchEvent(new Event(TILE_MENU))
+    },
+    [select]
+  )
+
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (e.key === 'Enter' && anchor.current != null) openViewer(anchor.current)
     if (e.key === 'Escape') select([], 'replace')
@@ -148,6 +161,7 @@ export function TimelineGrid(props: {
                       selected={!!item && selection.has(item.id)}
                       onClick={onClick}
                       onOpen={openViewer}
+                      onMenu={onMenu}
                     />
                   )
                 })

@@ -1,13 +1,16 @@
 import { app, crashReporter, shell, BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'fs'
-import { stat } from 'fs/promises'
+import { mkdir, stat } from 'fs/promises'
+import { randomUUID } from 'crypto'
+import { writeExport } from './export'
 import { basename, dirname, join, parse, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
 import { AnalysisService } from './analysis'
-import { copyPicture } from './clipboard'
+import { copyFiles, copyPicture } from './clipboard'
+import { popupMenu } from './menu'
 import { copyPng, printJpeg } from './copyImage'
 import { ContentSearch } from './contentSearch'
 import { getSettings } from './settings'
@@ -289,6 +292,8 @@ app.whenReady().then(async () => {
   const quickPhoto = (token: string): Promise<string> => readable(quick.resolve(`picx://quick/${token}`))
   const libraryPhoto = (id: number): Promise<string> => readable(resolveMediaUrl(db, userData, `picx://fullres/${id}`))
   const temp = quickTmp
+  /** Edited photos made for copying, by the names given to the window; in the temp folder, gone when picx quits. */
+  const preparedCopies = new Map<string, string>()
   /** What the user was asked about deleting, by token: exactly that is deleted. */
   const toTrash = new Map<string, { path: string; linked: string[] }>()
   // the real helper only: tests may put a stand-in script in its place
@@ -326,6 +331,28 @@ app.whenReady().then(async () => {
         await sharp(Buffer.from(png.buffer, png.byteOffset, png.byteLength)).flatten({ background: '#fff' }).jpeg({ quality: 92 }).toFile(file)
         shareFile(file)
       },
+      prepareCopy: async (id, png) => {
+        const m = getById(db, id)
+        if (!m) throw new Error(USER_ERRORS.notFound)
+        const token = randomUUID()
+        const dir = join(temp, `copy-${token}`)
+        await mkdir(dir, { recursive: true })
+        const file = join(dir, `${parse(m.name).name}.jpg`)
+        await writeExport(m.path, Buffer.from(png.buffer, png.byteOffset, png.byteLength), file, 'jpeg', 92)
+        preparedCopies.set(token, file)
+        return token
+      },
+      copyFiles: async (items) => {
+        const paths = items.map(({ id, prepared }) => {
+          const made = prepared == null ? undefined : preparedCopies.get(prepared)
+          if (made) return made
+          const m = getById(db, id)
+          if (!m) throw new Error(USER_ERRORS.notFound)
+          return m.path
+        })
+        await copyFiles(paths)
+      },
+      popupMenu: (items) => popupMenu(items),
       copyPng: (png) => copyPicture(Buffer.from(png.buffer, png.byteOffset, png.byteLength)),
       quickInfo: async (token) => {
         const path = quickPath(token)

@@ -19,6 +19,7 @@ export const Thumb = memo(function Thumb(props: {
   selected: boolean
   onClick(e: React.MouseEvent, index: number, item: MediaItem): void
   onOpen(index: number): void
+  onMenu(index: number, item: MediaItem): void
 }): React.JSX.Element {
   const { item, size, selected } = props
   const stacks = useApp((s) => !!s.query.stacks)
@@ -35,6 +36,10 @@ export const Thumb = memo(function Thumb(props: {
       data-id={item.id}
       onClick={(e) => props.onClick(e, props.index, item)}
       onDoubleClick={() => props.onOpen(props.index)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        props.onMenu(props.index, item)
+      }}
       title={item.name}
     >
       {ready ? (
