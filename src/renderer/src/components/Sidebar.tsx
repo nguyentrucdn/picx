@@ -11,6 +11,7 @@ const ITEMS: { view: View; label: string; icon: string }[] = [
   { view: 'albums', label: 'Albums', icon: '❒' },
   { view: 'collections', label: 'Collections', icon: '✦' },
   { view: 'similar', label: 'Similar', icon: '◫' },
+  { view: 'clipboard', label: 'Clipboard', icon: '⎘' },
   { view: 'trash', label: 'Trash log', icon: '⌫' },
   { view: 'settings', label: 'Settings', icon: '⚙' }
 ]

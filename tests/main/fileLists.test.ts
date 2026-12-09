@@ -9,7 +9,8 @@ describe('files on the clipboard', () => {
     )
     expect(l.startsWith('<?xml')).toBe(true)
   })
-  it('Linux: file URLs, spaces and all, for both lists', () => {
+  // Linux paths: on Windows they would read as paths on the current drive
+  it.skipIf(process.platform === 'win32')('Linux: file URLs, spaces and all, for both lists', () => {
     const l = linuxFileLists(['/a/my photo.jpg', '/b/#1.mov'])
     expect(l.uris).toBe('file:///a/my%20photo.jpg\r\nfile:///b/%231.mov\r\n')
     expect(l.gnome).toBe('copy\nfile:///a/my%20photo.jpg\nfile:///b/%231.mov')

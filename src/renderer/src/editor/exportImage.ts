@@ -15,18 +15,18 @@ export interface FullResRender {
 const HARD_LIMIT = 16384
 
 /**
- * Render `id`'s full-resolution source with `params` to PNG bytes. `maxSide` is the chosen size
+ * Render `id`'s full-resolution source (or the picture at a picx:// URL) with `params` to PNG bytes. `maxSide` is the chosen size
  * (null = original); `gpuLimit` overrides the graphics limit (tests).
  */
 export async function renderFullRes(
-  id: number,
+  id: number | string,
   params: EditParams,
   maxSide: number | null,
   gpuLimit?: number
 ): Promise<FullResRender> {
   const img = new Image()
   img.crossOrigin = 'anonymous'
-  img.src = `picx://fullres/${id}?t=${Date.now()}` // always the current file
+  img.src = `${typeof id === 'string' ? id : `picx://fullres/${id}`}${typeof id === 'string' && id.includes('?') ? '&' : '?'}t=${Date.now()}` // always the current file
   await img.decode()
   const canvas = new OffscreenCanvas(1, 1)
   const r = new EditRenderer(canvas)

@@ -10,7 +10,7 @@ function size(n: number): string {
   return `${(n / 1024 ** 3).toFixed(2)} GB`
 }
 
-function Toggle(props: { label: string; checked: boolean; onChange(v: boolean): void; testId: string; hint?: string }): React.JSX.Element {
+export function Toggle(props: { label: string; checked: boolean; onChange(v: boolean): void; testId: string; hint?: string }): React.JSX.Element {
   return (
     <label className="setting">
       <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} data-testid={props.testId} />

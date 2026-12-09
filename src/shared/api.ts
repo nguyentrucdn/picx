@@ -1,5 +1,5 @@
 import type {
-  Album, AppSettings, DefaultViewer, UserPreset, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
+  Album, AppSettings, ClipItem, DefaultViewer, UserPreset, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
   MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, PhoneSyncState, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { VideoJob } from './videoEdits'
@@ -170,6 +170,18 @@ export interface PicxInvokeApi {
   prepareCopy(id: number, png: Uint8Array): Promise<string>
   /** The system's own menu, here and now: what was chosen, or null. */
   popupMenu(items: MenuEntry[]): Promise<string | null>
+  /** The last pictures copied to the clipboard, newest first (while Settings › keepClipboard is on). */
+  clipItems(): Promise<ClipItem[]>
+  clipRemove(id: string): Promise<void>
+  clipClear(): Promise<void>
+  /** Put the picture back on the clipboard. */
+  clipCopy(id: string): Promise<void>
+  /** Save it into the picx Clipboard folder, which joins the library; the library item. */
+  clipSave(id: string): Promise<number>
+  /** Edits made to it on the Clipboard page, with the picture they make (PNG); null and null take them off. */
+  clipSaveEdits(id: string, edits: EditParams | null, png: Uint8Array | null): Promise<void>
+  /** Save it and have Send to phone send it; 'off' (nothing done) while Send to phone is off. */
+  clipSend(id: string): Promise<'waiting' | 'off'>
   /** A photo as a JPEG to print, as shown: turned this many quarters, or a library photo's original. */
   quickPrintable(token: string, turns: number): Promise<Uint8Array>
   printable(id: number): Promise<Uint8Array>
@@ -193,6 +205,7 @@ export interface PicxEventsApi {
   onQuick(cb: () => void): () => void
   onVideoProgress(cb: (done: number) => void): () => void
   onShowMedia(cb: () => void): () => void
+  onClipItems(cb: () => void): () => void
 }
 
 export type PicxApi = PicxInvokeApi & PicxEventsApi
@@ -215,7 +228,7 @@ export const INVOKE_METHODS = [
   'putBackInCollection', 'refreshCollections',
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
   'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
-  'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
+  'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'clipItems', 'clipRemove', 'clipClear', 'clipCopy', 'clipSave', 'clipSend', 'clipSaveEdits', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
@@ -228,6 +241,7 @@ export const EVT_GROUPS_CHANGED = 'picx:event:groupsChanged'
 export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
 export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
 export const EVT_PHONE_SYNC = 'picx:event:phoneSync'
+export const EVT_CLIP_ITEMS = 'picx:event:clipItems'
 export const EVT_VIDEO_PROGRESS = 'picx:event:videoProgress'
 export const EVT_QUICK = 'picx:event:quick'
 export const EVT_SHOW_MEDIA = 'picx:event:showMedia'

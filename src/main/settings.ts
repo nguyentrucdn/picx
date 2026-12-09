@@ -6,7 +6,8 @@ import { getStrictness, setStrictness } from './library/groups'
 const BOOLS = {
   autoAnalysis: { key: 'auto_analysis', def: true },
   checkUpdates: { key: 'check_updates', def: true },
-  crashReports: { key: 'crash_reports', def: false }
+  crashReports: { key: 'crash_reports', def: false },
+  keepClipboard: { key: 'keep_clipboard', def: false }
 } as const
 type BoolSetting = keyof typeof BOOLS
 const STRICTNESS: Strictness[] = ['strict', 'normal', 'loose']
@@ -24,7 +25,8 @@ export function getSettings(db: Db): AppSettings {
     groupingStrictness: getStrictness(db),
     checkUpdates: readBool(db, 'checkUpdates'),
     crashReports: readBool(db, 'crashReports'),
-    findPeople: findPeopleOn(db)
+    findPeople: findPeopleOn(db),
+    keepClipboard: readBool(db, 'keepClipboard')
   }
 }
 

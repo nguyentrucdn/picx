@@ -1,4 +1,4 @@
-import type { Look } from './edits'
+import type { EditParams, Look } from './edits'
 
 export type MediaKind = 'photo' | 'video'
 export type Flag = 'none' | 'pick' | 'reject'
@@ -175,6 +175,21 @@ export interface AnalysisStatus {
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp'
 
+/** A picture copied to the clipboard lately (see the Clipboard page). */
+export interface ClipItem {
+  id: string
+  width: number
+  height: number
+  /** When it was copied, ms. */
+  at: number
+  /** The library item it was saved as. */
+  savedId?: number
+  /** Edits made on the Clipboard page (the picture stays out of the library); the original is kept to edit again from. */
+  edits?: EditParams
+  /** Goes up with each edit: the shown picture changed. */
+  editVersion?: number
+}
+
 export interface AppSettings {
   autoAnalysis: boolean
   groupingStrictness: Strictness
@@ -182,6 +197,8 @@ export interface AppSettings {
   crashReports: boolean
   /** Find people in photos (changed only through setFindPeople). */
   findPeople: boolean
+  /** Keep the last pictures copied to the clipboard (the Clipboard page). */
+  keepClipboard: boolean
 }
 
 export type UpdateState =

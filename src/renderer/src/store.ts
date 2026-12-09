@@ -1,9 +1,9 @@
 import { create } from 'zustand'
-import type { MediaItem, MediaQuery } from '@shared/types'
+import type { ClipItem, MediaItem, MediaQuery } from '@shared/types'
 import { loadGroupSimilar, saveGroupSimilar } from './lib/groupPref'
 import { loadThumbSize, saveThumbSize } from './lib/thumbPref'
 
-export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'trash' | 'settings' | 'phone' | 'sync'
+export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'clipboard' | 'trash' | 'settings' | 'phone' | 'sync'
 
 export interface AppState {
   view: View
@@ -21,6 +21,8 @@ export interface AppState {
   similarAll: boolean
   /** Photo open in the editor. */
   editing: MediaItem | null
+  /** A picture of the Clipboard page being edited (it stays out of the library). */
+  editingClip: ClipItem | null
   /** The most recent save from the editor, so frozen lists (viewer) can show it at once. */
   lastEdit: { id: number; version: number } | null
   openEditor(item: MediaItem): void
@@ -84,6 +86,7 @@ export const useApp = create<AppState>((set) => ({
   openGroupId: null,
   similarAll: false,
   editing: null,
+  editingClip: null,
   editingVideo: null,
   joining: [],
   openEditor: (item) => set({ editing: item }),

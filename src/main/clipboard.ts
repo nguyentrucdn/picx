@@ -45,3 +45,11 @@ export async function copyFiles(paths: string[]): Promise<void> {
     ])
   }
 }
+
+/** The picture on the clipboard as PNG, when it holds just a picture: not with text (a picture of copied text), not files. */
+export async function clipboardPicture(): Promise<Buffer | null> {
+  const [item] = await clipboard.read()
+  if (!item || !item.types.includes('image/png') || item.types.some((t) => /^text\/(plain|rtf|uri-list)/.test(t))) return null
+  const blob = await item.getType('image/png')
+  return blob instanceof Blob ? Buffer.from(await blob.arrayBuffer()) : null
+}

@@ -84,6 +84,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--video-info"), CommandLine.arg
   exit(0)
 }
 
+if let i = CommandLine.arguments.firstIndex(of: "--watch-clipboard"), CommandLine.arguments.count > i + 1 {
+  watchClipboard(CommandLine.arguments[i + 1])
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--make-video"), CommandLine.arguments.count > i + 1 {
   makeVideo(CommandLine.arguments[i + 1])
 }

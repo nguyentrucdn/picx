@@ -167,6 +167,19 @@ export class PhoneSync extends EventEmitter {
     this.changed()
   }
 
+  /** Send this library item even though its folder held it when chosen (it must be in a chosen folder). */
+  sendItem(mediaId: number): void {
+    this.deps.db
+      .prepare("DELETE FROM phone_sent WHERE state = 'existing' AND (content_hash, size) IN (SELECT content_hash, size FROM media WHERE id = ?)")
+      .run(mediaId)
+    this.changed()
+  }
+
+  /** Whether what is added to this folder is sent. */
+  sends(path: string): boolean {
+    return this.saved.folders.some((f) => isWithin(f, path))
+  }
+
   /** Also send what the chosen folders held when they were chosen. */
   sendExisting(): void {
     const del = this.deps.db.prepare("DELETE FROM phone_sent WHERE content_hash = ? AND size = ? AND state = 'existing'")

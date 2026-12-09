@@ -15,8 +15,18 @@ export function registerSchemePrivileges(): void {
   ])
 }
 
-export function handlePicxProtocol(db: Db, userData: string, tokens: ProbeTokens, quick: QuickFiles): void {
+export function handlePicxProtocol(
+  db: Db,
+  userData: string,
+  tokens: ProbeTokens,
+  quick: QuickFiles,
+  clip: (id: string, original: boolean) => string | null = () => null
+): void {
   protocol.handle('picx', async (req) => {
+    // a picture of the Clipboard page: picx://clip/<id>, as edited; ?original=1 as copied (for the editor)
+    const c = /^picx:\/\/clip\/([0-9a-f]{16})(?:[?#]|$)/.exec(req.url)
+    const clipFile = c ? clip(c[1], new URL(req.url).searchParams.get('original') === '1') : null
+    if (c) return clipFile && existsSync(clipFile) ? net.fetch(pathToFileURL(clipFile).toString(), { bypassCustomProtocolHandlers: true }) : new Response('Not found', { status: 404 })
     const face = /^picx:\/\/face\/(\d+)/.exec(req.url)
     if (face) {
       const jpg = await faceCrop(db, userData, Number(face[1]))

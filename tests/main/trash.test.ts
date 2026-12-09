@@ -98,6 +98,9 @@ describe('trashMedia', () => {
       if (f.endsWith(join('phone', 'archive.ts'))) return false
       // video/edit.ts removes only its own `*.picx-tmp` files (guarded in removeOwnTemp).
       if (f.endsWith(join('video', 'edit.ts'))) return false
+      // clipboard/keeper.ts removes only its own `<id>.png` pictures (guarded in removeFile); clipboard/watcher.ts only
+      // the files it was handed in its own temp folder (guarded in removeOwn).
+      if (f.endsWith(join('clipboard', 'keeper.ts')) || f.endsWith(join('clipboard', 'watcher.ts'))) return false
       // quickTemp.ts removes only its own temporary folder (guarded in removeQuickTemp).
       if (f.endsWith(join('main', 'quickTemp.ts'))) return false
       return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)

@@ -14,6 +14,7 @@ import { TrashLogView } from './components/TrashLogView'
 import { StatusBar } from './components/StatusBar'
 import { PhoneView } from './components/PhoneView'
 import { SyncView } from './components/SyncView'
+import { ClipboardView } from './components/ClipboardView'
 import { useFolders } from './lib/hooks'
 import { useSyncRendering } from './lib/syncRendering'
 import { useApp } from './store'
@@ -23,6 +24,7 @@ function App(): React.JSX.Element {
   useSyncRendering()
   const view = useApp((s) => s.view)
   const editing = useApp((s) => s.editing)
+  const editingClip = useApp((s) => s.editingClip)
   const editingVideo = useApp((s) => s.editingVideo)
   const joining = useApp((s) => s.joining)
   const query = useApp((s) => s.query)
@@ -39,6 +41,7 @@ function App(): React.JSX.Element {
   let content: React.JSX.Element
   if (view === 'phone') content = <PhoneView onLibraryChanged={reload} />
   else if (view === 'sync') content = <SyncView />
+  else if (view === 'clipboard') content = <ClipboardView />
   else if (folders === null) content = <div className="main" />
   else if (folders.length === 0) content = <div className="main"><Onboarding onAdded={reload} /></div>
   else if (view === 'folders')
@@ -60,6 +63,7 @@ function App(): React.JSX.Element {
       <UpdateBanner />
       {editingVideo && <VideoEditor key={editingVideo.id} item={editingVideo} joining={joining} />}
       {editing && <Editor key={editing.id} item={editing} />}
+      {editingClip && !editing && <Editor key={editingClip.id} clip={editingClip} />}
     </div>
   )
 }

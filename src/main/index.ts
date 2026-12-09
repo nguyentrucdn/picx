@@ -1,5 +1,5 @@
 import { app, crashReporter, shell, BrowserWindow } from 'electron'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { mkdir, stat } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { writeExport } from './export'
@@ -7,10 +7,13 @@ import { basename, dirname, join, parse, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
-import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
+import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_CLIP_ITEMS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
 import { AnalysisService } from './analysis'
-import { copyFiles, copyPicture } from './clipboard'
+import { clipboardPicture, copyFiles, copyPicture } from './clipboard'
 import { popupMenu } from './menu'
+import { ClipKeeper } from './clipboard/keeper'
+import { ClipWatcher, type ClipSource } from './clipboard/watcher'
+import { ClipService } from './clipboard/service'
 import { copyPng, printJpeg } from './copyImage'
 import { ContentSearch } from './contentSearch'
 import { getSettings } from './settings'
@@ -146,7 +149,9 @@ app.whenReady().then(async () => {
   const tokens = new ProbeTokens()
   quickTmp = makeQuickTemp(app.getPath('temp'))
   const quick = new QuickFiles(quickTmp)
-  handlePicxProtocol(db, userData, tokens, quick)
+  const keeper = new ClipKeeper(join(userData, 'clipboard'))
+  keeper.on('changed', () => broadcast(EVT_CLIP_ITEMS))
+  handlePicxProtocol(db, userData, tokens, quick, (id, original) => (original ? keeper.file(id) : keeper.shown(id)))
   service = new LibraryService(db, userData, createVideoProber(tokens, userData))
   service.on('changed', () => broadcast(EVT_LIBRARY_CHANGED))
   service.on('status', (s) => broadcast(EVT_STATUS, s))
@@ -217,6 +222,31 @@ app.whenReady().then(async () => {
     address: () => lanAddress(networkInterfaces())
   })
   sync.on('status', (s) => broadcast(EVT_PHONE_SYNC, s))
+
+  // Clipboard pictures (while Settings › keepClipboard is on). Tests leave pictures in a folder instead.
+  const testClips = app.isPackaged ? undefined : process.env.PICX_TEST_CLIPBOARD_IN
+  const clipSource: ClipSource = testClips
+    ? { kind: 'folder', dir: testClips }
+    : process.platform === 'darwin' && helper && !helper.args.length
+      ? { kind: 'helper', command: helper.command }
+      : { kind: 'poll', read: clipboardPicture }
+  const clipTemp = join(quickTmp, 'clipboard')
+  mkdirSync(clipTemp, { recursive: true })
+  const clipWatcher = new ClipWatcher(clipSource, clipTemp, (file) => keeper.add(file))
+  if (getSettings(db).keepClipboard) clipWatcher.start()
+  app.on('before-quit', () => clipWatcher.stop())
+  const clips = new ClipService({
+    db,
+    keeper,
+    folder: (app.isPackaged ? undefined : process.env.PICX_TEST_CLIPBOARD_FOLDER) ?? join(app.getPath('pictures'), 'picx Clipboard'),
+    libraryFolder: async (path) => {
+      const f = folderOf(path)
+      if (!f) await library.addFolderPath(dirname(path))
+      else await library.scan(f.id)
+    },
+    copyPicture,
+    sync
+  })
   // The library changes many times during a scan; once in a while is enough.
   let syncTimer: NodeJS.Timeout | null = null
   service.on('changed', () => {
@@ -353,6 +383,13 @@ app.whenReady().then(async () => {
         await copyFiles(paths)
       },
       popupMenu: (items) => popupMenu(items),
+      clipItems: async () => keeper.list(),
+      clipRemove: (id) => keeper.remove(id),
+      clipClear: () => keeper.clear(),
+      clipCopy: (id) => clips.copy(id),
+      clipSave: (id) => clips.save(id),
+      clipSend: (id) => clips.send(id),
+      clipSaveEdits: async (id, edits, png) => keeper.setEdits(id, edits, png && Buffer.from(png.buffer, png.byteOffset, png.byteLength)),
       copyPng: (png) => copyPicture(Buffer.from(png.buffer, png.byteOffset, png.byteLength)),
       quickInfo: async (token) => {
         const path = quickPath(token)
@@ -380,7 +417,10 @@ app.whenReady().then(async () => {
       openLibrary: () => openLibrary?.(),
       defaultViewer: (set) => defaultViewer(helperPath, set)
     },
-    { updates, canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), video: videoEditor, tokens, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
+    {
+      onSettingsChanged: (now) => (now.keepClipboard ? clipWatcher.start() : clipWatcher.stop()),
+      updates,
+      canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), video: videoEditor, tokens, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
   )
   if (received.length) openFiles([...new Set(received.splice(0))])
   else openLibrary()

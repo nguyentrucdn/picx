@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   DEFAULT_EDITS, PRESETS, PRESET_LABELS, lookOf, normalizeEdits, outputSize, sameLook, turnEdits, withLook, type Adjustment, type CropRect, type EditParams
 } from '@shared/edits'
-import type { MediaItem } from '@shared/types'
+import type { ClipItem, MediaItem } from '@shared/types'
 import { Confirm } from '../components/Confirm'
 import { useNote } from '../lib/useNote'
 import { useApp } from '../store'
 import { autoLookOf } from './auto'
+import { renderFullRes } from './exportImage'
 import { copiedLook, copyLook } from './batch'
 import { CropOverlay } from './CropOverlay'
 import { fitAspect } from './cropMath'
@@ -87,9 +88,14 @@ export async function renderToJpeg(source: ImageBitmap, p: EditParams, maxSide: 
   }
 }
 
-export function Editor(props: { item: MediaItem }): React.JSX.Element {
-  const { item } = props
-  const close = useApp((s) => s.closeEditor)
+/** Edit a library photo, or a picture of the Clipboard page (whose edits stay with it, out of the library). */
+export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.JSX.Element {
+  const clip = 'clip' in props ? props.clip : null
+  const item = 'item' in props ? props.item : null
+  const key = clip ? clip.id : item!.id
+  const name = clip ? 'Clipboard picture' : item!.name
+  const closeLibrary = useApp((s) => s.closeEditor)
+  const close = (saved?: { id: number; version: number }): void => (clip ? useApp.setState({ editingClip: null }) : closeLibrary(saved))
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<EditRenderer | null>(null)
@@ -126,24 +132,25 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
     const openedAt = Date.now()
     ;(async () => {
       try {
-        const saved = await window.picx.getEdits(item.id)
+        const saved = clip ? (clip.edits ? { params: clip.edits, derivativesReady: true } : null) : await window.picx.getEdits(item!.id)
         const initial = saved ? normalizeEdits(saved.params) : DEFAULT_EDITS
         history.current = new EditHistory(initial)
         if (!alive) return
         setParams(initial)
-        const preview = await loadBitmap(`picx://preview/${item.id}?edited=0&open=${openedAt}`, PREVIEW_MAX)
+        const preview = await loadBitmap(clip ? `picx://clip/${clip.id}?original=1&open=${openedAt}` : `picx://preview/${item!.id}?edited=0&open=${openedAt}`, PREVIEW_MAX)
         if (!alive) return
         source.current = preview
         renderer.current?.setSource(preview, preview.width, preview.height)
         setReady(true)
+        if (clip) return // the picture itself: nothing sharper to come
         if (saved && !saved.derivativesReady) {
           // The file changed on disk (or the cache was cleared): rebuild the edited thumb/preview.
           const jpeg = await renderToJpeg(preview, initial, SAVE_PREVIEW_MAX)
           if (!alive) return
-          const version = await window.picx.saveEdits(item.id, initial, jpeg)
-          useApp.setState({ lastEdit: { id: item.id, version } })
+          const version = await window.picx.saveEdits(item!.id, initial, jpeg)
+          useApp.setState({ lastEdit: { id: item!.id, version } })
         }
-        const full = await loadBitmap(`picx://fullres/${item.id}?open=${openedAt}`, Math.min(PREVIEW_MAX, renderer.current?.maxTextureSize || PREVIEW_MAX))
+        const full = await loadBitmap(`picx://fullres/${item!.id}?open=${openedAt}`, Math.min(PREVIEW_MAX, renderer.current?.maxTextureSize || PREVIEW_MAX))
         if (!alive) return
         const previous = source.current
         source.current = full
@@ -159,7 +166,8 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
       source.current?.close()
       source.current = null
     }
-  }, [item.id])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
 
   // (Re)create the renderer when a canvas mounts (a fresh one after a lost context: a canvas whose
   // context was lost cannot get a working one back).
@@ -252,9 +260,16 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
     if (!source.current) return
     setSaving(true)
     try {
+      if (clip) {
+        // the whole picture, with its edits; none left: back to as copied
+        const none = JSON.stringify(normalizeEdits(params)) === JSON.stringify(DEFAULT_EDITS)
+        const png = none ? null : (await renderFullRes(`picx://clip/${clip.id}?original=1`, params, null)).bytes
+        await window.picx.clipSaveEdits(clip.id, none ? null : params, png)
+        return close()
+      }
       const jpeg = await renderToJpeg(source.current, params, SAVE_PREVIEW_MAX)
-      const version = await window.picx.saveEdits(item.id, params, jpeg)
-      close({ id: item.id, version })
+      const version = await window.picx.saveEdits(item!.id, params, jpeg)
+      close({ id: item!.id, version })
     } catch {
       setError('Your edits couldn’t be saved.')
       setSaving(false)
@@ -294,7 +309,7 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
         <button className="ghost" onClick={requestClose}>
           Cancel
         </button>
-        <span className="name">{item.name}</span>
+        <span className="name">{name}</span>
         <div className="spacer" />
         <button className="ghost" disabled={!h.canUndo} onClick={undo} title="Undo (⌘Z)">
           Undo
@@ -312,7 +327,7 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
           Before
         </button>
         <button onClick={() => apply(DEFAULT_EDITS)}>Reset</button>
-        <button onClick={() => setExporting(true)} disabled={!src}>
+        <button onClick={() => setExporting(true)} disabled={!src} hidden={!item}>
           Export…
         </button>
         <button className="primary" onClick={save} disabled={saving || !src} data-testid="editor-done">
@@ -469,7 +484,7 @@ export function Editor(props: { item: MediaItem }): React.JSX.Element {
           <p>Your edits to this photo since you opened it will be lost.</p>
         </Confirm>
       )}
-      {exporting && src && <ExportDialog item={item} params={params} onClose={() => setExporting(false)} />}
+      {exporting && src && item && <ExportDialog item={item} params={params} onClose={() => setExporting(false)} />}
     </div>
   )
 }

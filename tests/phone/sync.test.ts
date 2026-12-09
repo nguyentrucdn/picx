@@ -78,6 +78,16 @@ describe('PhoneSync', () => {
     expect(t.sync.state().existing).toBe(0)
   })
 
+  test('one photo the folder already held can be sent on its own', async () => {
+    const t = await setup()
+    const a = await t.add('a.jpg', '#111111')
+    await t.add('b.jpg', '#222222')
+    await t.sync.turnOn()
+    t.sync.setFolder(t.dir, true)
+    t.sync.sendItem(a)
+    expect(t.sync.state()).toMatchObject({ waiting: 1, existing: 1 })
+  })
+
   test('nothing without the key, and nothing that is not waiting', async () => {
     const t = await setup()
     const old = await t.add('old.jpg', '#111111')
