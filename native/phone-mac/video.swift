@@ -137,8 +137,12 @@ private func upright(_ img: CIImage, _ t: CGAffineTransform, natural: CGSize) ->
 }
 
 private func placed(_ img: CIImage, _ c: VideoSpec.Clip, played: CGSize, out: CGSize) -> CIImage {
-  let s = min(out.width / c.width, out.height / c.height)
-  let box = CGRect(x: ((out.width - c.width * s) / 2).rounded(), y: ((out.height - c.height * s) / 2).rounded(), width: (c.width * s).rounded(), height: (c.height * s).rounded())
+  // one type of number and short steps: Xcode 16's compiler gives up otherwise
+  let cw = CGFloat(c.width), ch = CGFloat(c.height)
+  let s: CGFloat = min(out.width / cw, out.height / ch)
+  let w: CGFloat = cw * s, h: CGFloat = ch * s
+  let x: CGFloat = (out.width - w) / 2, y: CGFloat = (out.height - h) / 2
+  let box = CGRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
   let m = c.matrix
   // output pixels (y up) → source pixels (y up); then the other way round
   let toUnit = CGAffineTransform(translationX: -box.minX, y: -box.minY).concatenating(CGAffineTransform(a: 1 / box.width, b: 0, c: 0, d: -1 / box.height, tx: 0, ty: 1))
@@ -146,7 +150,8 @@ private func placed(_ img: CIImage, _ c: VideoSpec.Clip, played: CGSize, out: CG
   let toSource = CGAffineTransform(a: played.width, b: 0, c: 0, d: -played.height, tx: 0, ty: played.height)
   let t = toUnit.concatenating(unit).concatenating(toSource).inverted()
   if t.isIdentity { return img.cropped(to: box) }
-  let size = sqrt(abs(t.a * t.d - t.b * t.c))
+  let area: CGFloat = t.a * t.d - t.b * t.c
+  let size: CGFloat = area.magnitude.squareRoot()
   var src = img.clampedToExtent()
   var rest = t
   if size < 0.85 { // much smaller: average, rather than skip, pixels
@@ -357,7 +362,12 @@ private final class Maker {
     let pixels = Double(spec.width * spec.height)
     let source = used.map { n -> Double in
       let z = sources[n].naturalSize
-      return Double(sources[n].estimatedDataRate) * pow(min(1, pixels / max(1, spec.clips[n].width * spec.clips[n].height)), 0.8) * min(1, max(1, spec.clips[n].width * spec.clips[n].height) / max(1, z.width * z.height)) * min(2, max(1, spec.speed))
+      let whole: Double = max(1, Double(z.width) * Double(z.height))
+      let kept: Double = max(1, spec.clips[n].width * spec.clips[n].height)
+      let shrunk: Double = pow(min(1, pixels / kept), 0.8)
+      let cropped: Double = min(1, kept / whole)
+      let faster: Double = min(2, max(1, spec.speed))
+      return Double(sources[n].estimatedDataRate) * shrunk * cropped * faster
     }.max() ?? 0
     let floor = pixels * fps * (hevc ? 0.05 : 0.08)
     var rate = min(max(source * 1.15, floor), pixels * fps * 0.5)
