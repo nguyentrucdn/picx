@@ -4,6 +4,7 @@ import type { MediaKind, QuickState } from '@shared/types'
 import { STRIP_SIZE, type StripDock } from '../lib/stripPrefs'
 import { virtualRange } from '../lib/virtualRange'
 import { SizeSlider } from './SizeSlider'
+import { useWheelSize } from '../lib/useWheelSize'
 import { formatDuration } from './Thumb'
 
 const GAP = 8 // px between thumbnails
@@ -71,6 +72,7 @@ export function FolderStrip(props: {
   const ITEM = props.size + GAP
   const vertical = dock === 'left' || dock === 'right'
   const scroller = useRef<HTMLDivElement>(null)
+  useWheelSize(scroller, props.size, STRIP_SIZE, props.onSize, !collapsed)
   const [scroll, setScroll] = useState({ offset: 0, size: 0 })
   const [menu, setMenu] = useState(false)
   const [, force] = useState(0)

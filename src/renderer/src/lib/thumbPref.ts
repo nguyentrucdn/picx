@@ -15,3 +15,20 @@ export function parseSize(raw: unknown, range: { min: number; max: number; defau
 
 export const loadThumbSize = (): number => parseSize(storage()?.getItem(KEY), THUMB)
 export const saveThumbSize = (n: number): void => storage()?.setItem(KEY, String(n))
+
+type SizeRange = { min: number; max: number; step: number }
+const clamp = (n: number, r: SizeRange): number => Math.min(r.max, Math.max(r.min, n))
+
+/** One click on the small (-1) or big (1) icon: an eighth of the range, landing on the step. */
+export function nudgeSize(n: number, r: SizeRange, dir: 1 | -1): number {
+  const by = Math.max(r.step, Math.round((r.max - r.min) / 8 / r.step) * r.step)
+  return clamp(Math.round((n + dir * by) / r.step) * r.step, r)
+}
+
+/**
+ * ⌘/Ctrl + scroll, or a pinch (which arrives as a scroll with Ctrl): scrolling up / spreading the fingers is bigger.
+ * Unrounded, so the many small steps of a trackpad add up; round it to show it.
+ */
+export function wheelSize(n: number, r: SizeRange, deltaY: number): number {
+  return clamp(n * Math.exp(-deltaY * 0.002), r)
+}

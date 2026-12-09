@@ -6,6 +6,8 @@ import { buildRows, offsetOfItem, rowIndexOfItem } from '../lib/layout'
 import type { MediaPages } from '../lib/mediaPages'
 import { useApp } from '../store'
 import { Thumb } from './Thumb'
+import { useWheelSize } from '../lib/useWheelSize'
+import { THUMB } from '../lib/thumbPref'
 import { TILE_MENU } from '../lib/contextMenu'
 
 const GAP = 4
@@ -27,6 +29,7 @@ export function TimelineGrid(props: {
   const select = useApp((s) => s.select)
   const openViewer = useApp((s) => s.openViewer)
   const thumbSize = useApp((s) => s.thumbSize)
+  useWheelSize(parentRef, thumbSize, THUMB, useApp((s) => s.setThumbSize))
   const anchor = useRef<number | null>(null)
 
   const [, force] = useState(0)

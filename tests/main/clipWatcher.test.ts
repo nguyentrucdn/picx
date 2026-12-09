@@ -36,7 +36,8 @@ describe('watching the clipboard', () => {
     expect(got).toEqual(['B', 'B'])
   })
 
-  it('the helper: pictures it reports in the temp folder, handed over then deleted; anything else ignored', async () => {
+  // the helper is Mac only, and the stand-in for it is a shell script, which Windows can't run
+  it.skipIf(process.platform === 'win32')('the helper: pictures it reports in the temp folder, handed over then deleted; anything else ignored', async () => {
     const temp = await mkdtemp(join(tmpdir(), 'picx-cw-'))
     const helper = join(temp, '..', `fake-helper-${Date.now()}.sh`)
     await writeFile(

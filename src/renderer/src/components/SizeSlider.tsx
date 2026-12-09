@@ -1,8 +1,26 @@
-/** Smaller–bigger thumbnails. Double-click: the usual size. */
-export function SizeSlider(props: { value: number; range: { min: number; max: number; default: number; step: number }; onChange(n: number): void }): React.JSX.Element {
+import { nudgeSize } from '../lib/thumbPref'
+
+type Range = { min: number; max: number; default: number; step: number }
+
+/** Smaller–bigger thumbnails: drag, or click the small or big icon for a step. Double-click: the usual size. */
+export function SizeSlider(props: {
+  value: number
+  range: Range
+  onChange(n: number): void
+}): React.JSX.Element {
   return (
-    <label className="size-slider" title="Thumbnail size (double-click to reset)">
-      <span className="small-icon">▦</span>
+    <span
+      className="size-slider"
+      title="Thumbnail size (double-click to reset; ⌘/Ctrl + scroll over the photos)"
+    >
+      <button
+        className="small-icon"
+        aria-label="Smaller thumbnails"
+        tabIndex={-1}
+        onClick={() => props.onChange(nudgeSize(props.value, props.range, -1))}
+      >
+        ▦
+      </button>
       <input
         type="range"
         aria-label="Thumbnail size"
@@ -15,7 +33,14 @@ export function SizeSlider(props: { value: number; range: { min: number; max: nu
         // give the keyboard back to the photos (arrows, Delete …)
         onPointerUp={(e) => e.currentTarget.blur()}
       />
-      <span className="big-icon">▦</span>
-    </label>
+      <button
+        className="big-icon"
+        aria-label="Bigger thumbnails"
+        tabIndex={-1}
+        onClick={() => props.onChange(nudgeSize(props.value, props.range, 1))}
+      >
+        ▦
+      </button>
+    </span>
   )
 }

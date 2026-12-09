@@ -339,13 +339,15 @@ label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13
 .size-slider { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); }
 .statusbar .size-slider { margin-left: auto; }
 .size-slider input { width: 90px; accent-color: var(--accent); }
+.size-slider button { background: none; border: none; padding: 2px; color: inherit; cursor: pointer; line-height: 1; }
+.size-slider button:hover { color: var(--text); }
 .size-slider .small-icon { font-size: 10px; }
 .size-slider .big-icon { font-size: 16px; }
 .strip-head .size-slider { margin-left: auto; }
 .strip.vertical .strip-head { flex-wrap: wrap; }
 .strip.vertical .size-slider { order: 3; width: 100%; margin: 0; }
 .strip.vertical .size-slider input { flex: 1; min-width: 0; }
-.strip.vertical .size-slider span { display: none; }
+.strip.vertical .size-slider button { display: none; }
 .tile.tiny .badges, .tile.tiny .meta { display: none; }
 .tile.tiny .stack-badge { font-size: 9px; padding: 1px 4px; }
 
