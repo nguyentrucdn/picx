@@ -2,7 +2,9 @@ import { app, BrowserWindow, dialog, shell } from 'electron'
 import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { join } from 'path'
+import type { FaceSpot } from '@shared/edits'
 import { MODEL_ID, type ModelInfo } from '@shared/models'
+import { findFaces } from '../faces'
 import type { Db } from '../db/db'
 import { CatalogSource, REMOTE_CATALOG } from './catalog'
 import { ModelStore } from './store'
@@ -19,6 +21,7 @@ export interface ModelsSetup {
     modelUsage(id: string): Promise<number>
     pickStylePicture(): Promise<string | null>
     openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
+    findFaces(target: string): Promise<FaceSpot[]>
   }
 }
 
@@ -87,6 +90,7 @@ export function setupModels(opts: {
       addModel: (id) => store.add(id),
       removeModel: (id) => store.remove(id),
       modelUsage: async (id) => store.usage(opts.db, id),
+      findFaces: (target) => findFaces(target, opts),
       openModelLink: async (id, which) => {
         const m = catalog.current().models.find((x) => x.id === id)
         const url = m && (which === 'licence' ? m.licenceUrl : m.sourceUrl)

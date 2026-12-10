@@ -10,6 +10,8 @@ from .runner import CRASH_ERROR, Job, ModelsUnavailable, Runner
 
 EXIT_MODELS_BROKEN = 3
 from .store import Store
+from .faces import face_spots
+from .models import Models
 from .stylize import stylize
 
 
@@ -22,7 +24,10 @@ class Server:
         self.idle_timeout = idle_timeout
         self.active_at = time.monotonic()  # last request answered or job finished
         self.stop = threading.Event()
-        # Restyling a photo takes seconds: it runs on its own thread, so analysis and other requests carry on.
+        # Restyling a photo takes seconds: it runs on its own thread, so analysis and other requests carry on. Finding
+        # faces for accessories runs there too.
+        self.models_dir = models_dir
+        self.face_models = None
         self.styling = 0  # requests not yet answered; the engine does not idle out while any are
         self.style_jobs: queue.Queue = queue.Queue()
         threading.Thread(target=self.style_loop, daemon=True).start()
@@ -46,10 +51,10 @@ class Server:
         except (json.JSONDecodeError, AttributeError) as e:
             self.emit({"event": "error", "message": f"bad request: {e}"})
             return
-        if method == "stylize":
+        if method in ("stylize", "faces"):
             with self.out_lock:
                 self.styling += 1
-            self.style_jobs.put((rid, params))
+            self.style_jobs.put((rid, method, params))
             return
         try:
             result = self.dispatch(method, params)
@@ -100,12 +105,17 @@ class Server:
 
     def style_loop(self) -> None:
         while True:
-            rid, p = self.style_jobs.get()
+            rid, method, p = self.style_jobs.get()
             try:
-                result = stylize(
-                    str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]),
-                    str(p["style_image"]) if p.get("style_image") else None,
-                )
+                if method == "faces":
+                    if self.face_models is None:
+                        self.face_models = Models(self.models_dir)
+                    result = {"faces": face_spots(str(p["photo"]), self.face_models)}
+                else:
+                    result = stylize(
+                        str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]),
+                        str(p["style_image"]) if p.get("style_image") else None,
+                    )
                 self.emit({"id": rid, "result": result})
             except Exception as e:  # noqa: BLE001
                 self.emit({"id": rid, "error": f"{type(e).__name__}: {e}"})

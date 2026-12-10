@@ -124,7 +124,7 @@ test('crop, colours and text look as they did while editing', async () => {
   await panel.getByRole('button', { name: '1:1' }).click()
   await panel.getByRole('button', { name: 'Apply crop' }).click()
   await expect(win.getByTestId('video-size')).toHaveText('240 × 240')
-  await panel.getByRole('button', { name: 'Warm' }).click()
+  await panel.getByRole('button', { name: 'Warm', exact: true }).click()
   await win.getByTestId('slider-exposure').locator('input').fill('0.5')
   await win.getByTestId('slider-exposure').locator('input').dispatchEvent('pointerup')
   await panel.getByRole('button', { name: '+ Add text' }).click()

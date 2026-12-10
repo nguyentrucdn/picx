@@ -222,7 +222,7 @@ test('opening Crop starts cropping, leaving applies it', async () => {
 
 test('the last tab and open sections are remembered on the next photo', async () => {
   await win.getByRole('tab', { name: 'Adjust' }).click()
-  await win.locator('summary', { hasText: 'Colour' }).click()
+  await win.locator('summary', { hasText: /^▸?\s*Colour$/ }).click()
   await expect(win.getByRole('slider', { name: 'Saturation' })).toBeHidden()
   await win.getByRole('tab', { name: 'Markup' }).click()
   await win.keyboard.press('Escape')
@@ -232,7 +232,7 @@ test('the last tab and open sections are remembered on the next photo', async ()
   await expect(win.getByRole('tab', { name: 'Markup' })).toHaveAttribute('aria-selected', 'true')
   await win.getByRole('tab', { name: 'Adjust' }).click()
   await expect(win.getByRole('slider', { name: 'Saturation' })).toBeHidden()
-  await win.locator('summary', { hasText: 'Colour' }).click()
+  await win.locator('summary', { hasText: /^▸?\s*Colour$/ }).click()
   await expect(win.getByRole('slider', { name: 'Saturation' })).toBeVisible()
   await win.keyboard.press('Escape')
   if (await win.getByRole('button', { name: 'Discard' }).isVisible()) await win.getByRole('button', { name: 'Discard' }).click()

@@ -93,3 +93,21 @@ class FaceReader:
                 vec=v / np.linalg.norm(v),
             ))
         return out
+
+
+def face_spots(photo: str, models) -> list[dict]:
+    """Where the faces of a photo are, upright as it is shown (EXIF orientation applied), biggest first, at most 8:
+    each a box (x, y, width, height) and five points (the face's right eye, left eye, nose, right and left mouth
+    corners), all 0–1 of the picture. For placing accessories."""
+    from PIL import ImageOps
+
+    with Image.open(photo) as im:
+        img = np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
+    h, w = img.shape[:2]
+    return [
+        {
+            "box": [float(d[0]) / w, float(d[1]) / h, float(d[2]) / w, float(d[3]) / h],
+            "points": [[float(d[4 + 2 * i]) / w, float(d[5 + 2 * i]) / h] for i in range(5)],
+        }
+        for d in models.detect(img)[:8]
+    ]

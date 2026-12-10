@@ -1,8 +1,9 @@
-export type EditorTab = 'adjust' | 'styles' | 'crop' | 'retouch' | 'markup'
+export type EditorTab = 'adjust' | 'styles' | 'areas' | 'crop' | 'retouch' | 'markup'
 
 export const TABS: [EditorTab, string][] = [
   ['adjust', 'Adjust'],
   ['styles', 'Styles'],
+  ['areas', 'Areas'],
   ['crop', 'Crop'],
   ['retouch', 'Retouch'],
   ['markup', 'Markup']

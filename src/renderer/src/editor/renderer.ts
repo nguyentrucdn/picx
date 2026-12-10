@@ -1,8 +1,10 @@
-import { geometryMatrix, type EditParams } from '@shared/edits'
+import { borderInset, curveLut, geometryMatrix, HUES, type EditParams } from '@shared/edits'
 import { brushMask } from './marks'
 import { retouched } from './retouch'
 import { FRAGMENT, VERTEX } from './shaders'
 import { EFFECTS, STYLE_FRAGMENT } from './styleShader'
+import { AREA_FRAGMENT } from './areaShader'
+import { areaMask } from './marks'
 
 type Canvas = HTMLCanvasElement | OffscreenCanvas
 
@@ -25,7 +27,11 @@ const UNIFORMS = [
   'u_vignette',
   'u_low',
   'u_step',
-  'u_mask'
+  'u_mask',
+  'u_curves',
+  'u_hsl',
+  'u_grain',
+  'u_srcPx'
 ] as const
 
 /** Detail effects work on a photo as if its long side were this, so previews and exports look alike. */
@@ -35,6 +41,28 @@ const LOW_SIDE = 256
 
 const NONE = '[]'
 const STYLE_UNIFORMS = ['u_src', 'u_styled', 'u_effect', 'u_strength', 'u_px'] as const
+const AREA_UNIFORMS = [
+  'u_prev',
+  'u_strokes',
+  'u_low',
+  'u_geom',
+  'u_kind',
+  'u_line',
+  'u_ellipse',
+  'u_shape',
+  'u_srcPx',
+  'u_invert',
+  'u_exposure',
+  'u_contrast',
+  'u_highlights',
+  'u_shadows',
+  'u_temp',
+  'u_tint',
+  'u_saturation',
+  'u_clarity',
+  'u_overlay'
+] as const
+const KINDS = { gradient: 0, radial: 1, brush: 2 } as const
 
 /** One WebGL2 pipeline for both the live preview and the full-resolution export. */
 export class EditRenderer {
@@ -46,6 +74,13 @@ export class EditRenderer {
   /** The retouching in `texture` and the strokes in `mask`. */
   private retouchKey = NONE
   private maskKey = NONE
+  private curvesTex: WebGLTexture | null = null
+  /** Area passes: their program, two pictures to work between, and each area's brush mask. */
+  private areaProgram!: WebGLProgram
+  private areaLoc = {} as Record<(typeof AREA_UNIFORMS)[number], WebGLUniformLocation | null>
+  private ping: { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }[] = []
+  private areaMasks = new Map<string, { key: string; tex: WebGLTexture }>()
+  private curvesKey = ''
   private loc = {} as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
   private source: TexImageSource | null = null
   /** The style pass: its program, the photo in its style, and what that was made from. */
@@ -118,9 +153,14 @@ export class EditRenderer {
     }
     this.program = link(FRAGMENT)
     for (const u of UNIFORMS) this.loc[u] = gl.getUniformLocation(this.program, u)
+    this.areaProgram = link(AREA_FRAGMENT)
+    for (const u of AREA_UNIFORMS) this.areaLoc[u] = gl.getUniformLocation(this.areaProgram, u)
+    this.ping = []
+    this.areaMasks.clear()
     this.styleProgram = link(STYLE_FRAGMENT)
     for (const u of STYLE_UNIFORMS) this.styleLoc[u] = gl.getUniformLocation(this.styleProgram, u)
-    this.styledTex = this.passTex = this.passFbo = null
+    this.styledTex = this.passTex = this.passFbo = this.curvesTex = null
+    this.curvesKey = ''
     this.passKey = ''
     if (this.styledSource) this.styledTex = this.makeTexture(this.styledSource)
     gl.bindVertexArray(gl.createVertexArray())
@@ -276,13 +316,136 @@ export class EditRenderer {
   }
 
   /** Draw the edited image at outW × outH (the canvas is resized to match). */
-  render(p: EditParams, outW: number, outH: number): void {
+  /** `showArea`: tint that area red (while it is being edited). */
+  render(p: EditParams, outW: number, outH: number, opts: { showArea?: string } = {}): void {
     if (this.lost || !this.texture) return
     this.prepare(p)
     const gl = this.gl
     if (this.canvas.width !== outW) this.canvas.width = outW
     if (this.canvas.height !== outH) this.canvas.height = outH
-    gl.viewport(0, 0, outW, outH)
+    // a border: the canvas in its colour, the photo inset
+    const b = borderInset(this.srcW, this.srcH, p, outW, outH)
+    if (b > 0) {
+      const c = p.border.color
+      gl.clearColor(
+        parseInt(c.slice(1, 3), 16) / 255,
+        parseInt(c.slice(3, 5), 16) / 255,
+        parseInt(c.slice(5, 7), 16) / 255,
+        1
+      )
+      gl.viewport(0, 0, outW, outH)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+    }
+    const pw = Math.max(1, outW - 2 * b)
+    const ph = Math.max(1, outH - 2 * b)
+    const areas = p.areas.filter((a) => !a.hidden && (a.id === opts.showArea || Object.values(a.adjust).some((v) => v)))
+    if (!areas.length) {
+      gl.viewport(b, b, pw, ph)
+      this.drawMain(p)
+      return
+    }
+    // with areas: the photo into one picture, then each area from one picture to the other, the last to the canvas
+    const [A, B] = [this.target(0, pw, ph), this.target(1, pw, ph)]
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo)
+    gl.viewport(0, 0, pw, ph)
+    this.drawMain(p)
+    let from = A
+    let to = B
+    for (let i = 0; i < areas.length; i++) {
+      const last = i === areas.length - 1
+      gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : to.fbo)
+      gl.viewport(last ? b : 0, last ? b : 0, pw, ph)
+      this.drawArea(p, areas[i], from.tex, areas[i].id === opts.showArea)
+      ;[from, to] = [to, from]
+    }
+  }
+
+  /** A picture to draw into, pw × ph. */
+  private target(
+    i: number,
+    w: number,
+    h: number
+  ): { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number } {
+    const gl = this.gl
+    const t = this.ping[i]
+    if (t && t.w === w && t.h === h) return t
+    if (t) {
+      gl.deleteTexture(t.tex)
+      gl.deleteFramebuffer(t.fbo)
+    }
+    gl.activeTexture(gl.TEXTURE5)
+    const tex = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    for (const [k, v] of [
+      [gl.TEXTURE_MIN_FILTER, gl.NEAREST],
+      [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]
+    ])
+      gl.texParameteri(gl.TEXTURE_2D, k, v)
+    const fbo = gl.createFramebuffer()!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    this.ping[i] = { tex, fbo, w, h }
+    return this.ping[i]
+  }
+
+  private drawArea(p: EditParams, a: EditParams['areas'][number], prev: WebGLTexture, overlay = false): void {
+    const gl = this.gl
+    const L = this.areaLoc
+    gl.useProgram(this.areaProgram)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, prev)
+    gl.uniform1i(L.u_prev, 0)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, this.low)
+    gl.uniform1i(L.u_low, 1)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.areaMaskTex(a))
+    gl.uniform1i(L.u_strokes, 2)
+    gl.uniformMatrix3fv(L.u_geom, false, geometryMatrix(this.srcW, this.srcH, p))
+    gl.uniform1i(L.u_kind, KINDS[a.kind])
+    const g = a.gradient ?? { x1: 0, y1: 0, x2: 1, y2: 1 }
+    gl.uniform4f(L.u_line, g.x1, g.y1, g.x2, g.y2)
+    const r = a.radial ?? { cx: 0.5, cy: 0.5, rx: 0.25, ry: 0.25, angle: 0, feather: 0.5 }
+    gl.uniform4f(L.u_ellipse, r.cx, r.cy, r.rx, r.ry)
+    gl.uniform2f(L.u_shape, (r.angle * Math.PI) / 180, r.feather)
+    gl.uniform2f(L.u_srcPx, this.srcW, this.srcH)
+    gl.uniform1i(L.u_invert, a.invert ? 1 : 0)
+    const v = (k: keyof typeof a.adjust, div = 100): number => (a.adjust[k] ?? 0) / div
+    gl.uniform1f(L.u_exposure, v('exposure', 1))
+    gl.uniform1f(L.u_contrast, v('contrast'))
+    gl.uniform1f(L.u_highlights, v('highlights'))
+    gl.uniform1f(L.u_shadows, v('shadows'))
+    gl.uniform1f(L.u_temp, v('temperature'))
+    gl.uniform1f(L.u_tint, v('tint'))
+    gl.uniform1f(L.u_saturation, v('saturation'))
+    gl.uniform1f(L.u_clarity, v('clarity'))
+    gl.uniform1i(L.u_overlay, overlay ? 1 : 0)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  /** Where the brush added to (red) or took away from (green) an area, on the whole photo. */
+  private areaMaskTex(a: EditParams['areas'][number]): WebGLTexture {
+    const gl = this.gl
+    const key = JSON.stringify(a.strokes)
+    const had = this.areaMasks.get(a.id)
+    if (had && had.key === key) return had.tex
+    if (had) gl.deleteTexture(had.tex)
+    gl.activeTexture(gl.TEXTURE2)
+    const empty = !a.strokes.add.length && !a.strokes.remove.length
+    const tex = this.makeTexture(
+      empty ? new ImageData(1, 1) : areaMask(a.strokes.add, a.strokes.remove, this.srcW, this.srcH)
+    )
+    this.areaMasks.set(a.id, { key, tex })
+    return tex
+  }
+
+  /** The main pass: the photo with its geometry, light, colour and detail, into the current viewport. */
+  private drawMain(p: EditParams): void {
+    const gl = this.gl
     gl.useProgram(this.program)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.effectOf(p) && this.passTex ? this.passTex : this.texture)
@@ -293,6 +456,12 @@ export class EditRenderer {
     gl.activeTexture(gl.TEXTURE2)
     gl.bindTexture(gl.TEXTURE_2D, this.mask)
     gl.uniform1i(this.loc.u_mask, 2)
+    this.bindCurves(p)
+    gl.uniform3fv(
+      this.loc.u_hsl,
+      new Float32Array(HUES.flatMap((k) => [p.hsl[k].h / 100, p.hsl[k].s / 100, p.hsl[k].l / 100]))
+    )
+    gl.uniform2f(this.loc.u_srcPx, this.srcW, this.srcH)
     const step = Math.max(1, Math.max(this.srcW, this.srcH) / DETAIL_SIDE)
     gl.uniform2f(this.loc.u_step, step / this.srcW, step / this.srcH)
     gl.uniformMatrix3fv(this.loc.u_geom, false, geometryMatrix(this.srcW, this.srcH, p))
@@ -310,7 +479,35 @@ export class EditRenderer {
     gl.uniform1f(this.loc.u_sharpness, p.sharpness / 100)
     gl.uniform1f(this.loc.u_noise, p.noise / 100)
     gl.uniform1f(this.loc.u_vignette, p.vignette / 100)
+    gl.uniform2f(this.loc.u_grain, p.grain.amount / 100, step * (1 + p.grain.size / 25))
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  /** The curves as a 256×1 lookup: the master curve, then each channel's. */
+  private bindCurves(p: EditParams): void {
+    const gl = this.gl
+    const key = JSON.stringify(p.curves)
+    gl.activeTexture(gl.TEXTURE4)
+    if (key !== this.curvesKey || !this.curvesTex) {
+      this.curvesKey = key
+      const all = curveLut(p.curves.rgb)
+      const ch = [curveLut(p.curves.r), curveLut(p.curves.g), curveLut(p.curves.b)]
+      const data = new Uint8Array(256 * 4)
+      for (let i = 0; i < 256; i++) {
+        for (let k = 0; k < 3; k++) data[i * 4 + k] = ch[k][all[i]]
+        data[i * 4 + 3] = 255
+      }
+      if (this.curvesTex) gl.deleteTexture(this.curvesTex)
+      this.curvesTex = gl.createTexture()
+      gl.bindTexture(gl.TEXTURE_2D, this.curvesTex)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    } else gl.bindTexture(gl.TEXTURE_2D, this.curvesTex)
+    gl.uniform1i(this.loc.u_curves, 4)
   }
 
   /** RGBA pixels of the last render, top row first. */
@@ -344,6 +541,12 @@ export class EditRenderer {
     if (this.texture) this.gl.deleteTexture(this.texture)
     if (this.low) this.gl.deleteTexture(this.low)
     if (this.mask) this.gl.deleteTexture(this.mask)
+    if (this.curvesTex) this.gl.deleteTexture(this.curvesTex)
+    for (const t of this.ping) {
+      this.gl.deleteTexture(t.tex)
+      this.gl.deleteFramebuffer(t.fbo)
+    }
+    for (const m of this.areaMasks.values()) this.gl.deleteTexture(m.tex)
     if (this.styledTex) this.gl.deleteTexture(this.styledTex)
     if (this.passTex) this.gl.deleteTexture(this.passTex)
     if (this.passFbo) this.gl.deleteFramebuffer(this.passFbo)

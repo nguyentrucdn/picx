@@ -14,11 +14,16 @@ const DEFAULT_QUALITY: Record<ExportFormat, number> = { jpeg: 92, png: 100, webp
 export function ExportDialog(props: {
   item: MediaItem
   params: EditParams
+  /** Width ÷ height of the finished picture. */
+  aspect: number
   onClose(): void
 }): React.JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
   const [format, setFormat] = useState<ExportFormat>('jpeg')
   const [size, setSize] = useState<number | null>(null)
+  /** "Exact…": the width the user typed; the height follows the picture's shape. */
+  const [exact, setExact] = useState<{ w: number } | null>(null)
+  const exactH = exact ? Math.max(1, Math.round(exact.w / props.aspect)) : 0
   const [quality, setQuality] = useState(DEFAULT_QUALITY.jpeg)
   const [dir, setDir] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -33,7 +38,11 @@ export function ExportDialog(props: {
     setBusy(true)
     setError(null)
     try {
-      const r = await renderFullRes(props.item.id, props.params, size)
+      const r = await renderFullRes(
+        props.item.id,
+        props.params,
+        exact ? Math.max(exact.w, exactH) : size
+      )
       const out = await window.picx.exportImage(props.item.id, r.bytes, { format, quality, dir })
       setDone({
         path: out.path,
@@ -93,16 +102,56 @@ export function ExportDialog(props: {
             Size
             <select
               data-testid="export-size"
-              value={size ?? ''}
-              onChange={(e) => setSize(e.target.value ? Number(e.target.value) : null)}
+              value={exact ? 'exact' : (size ?? '')}
+              onChange={(e) => {
+                if (e.target.value === 'exact') return setExact({ w: 1600 })
+                setExact(null)
+                setSize(e.target.value ? Number(e.target.value) : null)
+              }}
             >
               {SIZES.map((s) => (
                 <option key={s.label} value={s.value ?? ''}>
                   {s.label}
                 </option>
               ))}
+              <option value="exact">Exact…</option>
             </select>
           </label>
+          {exact && (
+            <div className="field exact-size">
+              <label>
+                Width
+                <input
+                  type="number"
+                  min={1}
+                  max={16384}
+                  value={exact.w}
+                  onChange={(e) =>
+                    setExact({ w: Math.max(1, Math.min(16384, Number(e.target.value) || 1)) })
+                  }
+                />
+              </label>
+              <span>×</span>
+              <label>
+                Height
+                <input
+                  type="number"
+                  min={1}
+                  max={16384}
+                  value={exactH}
+                  onChange={(e) =>
+                    setExact({
+                      w: Math.max(
+                        1,
+                        Math.round(Math.max(1, Number(e.target.value) || 1) * props.aspect)
+                      )
+                    })
+                  }
+                />
+              </label>
+              <small className="muted">px; never larger than the original</small>
+            </div>
+          )}
           {format !== 'png' && (
             <label className="field">
               Quality {quality}

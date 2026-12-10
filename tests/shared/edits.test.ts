@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  DEFAULT_EDITS, PRESETS, geometryMatrix, isIdentity, lookOf, mirrorEdits, normalizeEdits, outputSize, sameLook, straightenInscribedScale, turnEdits, withLook,
+  DEFAULT_EDITS, IDENTITY_CURVE, PRESETS, curveLut, geometryMatrix, isIdentity, lookOf, mirrorEdits, normalizeEdits, outputSize, sameLook, straightenInscribedScale, turnEdits, withLook,
   type EditParams
 } from '../../src/shared/edits'
 
@@ -166,5 +166,97 @@ describe('styles in edits', () => {
     expect(withLook(styled, { contrast: 10 }).style).toEqual({ id: 'fx-cartoon', strength: 60 })
     expect(withLook(styled, PRESETS.warm, 'warm').style).toEqual({ id: 'fx-cartoon', strength: 60 })
     expect(sameLook(lookOf(styled), lookOf({ ...styled, style: null }))).toBe(false)
+  })
+})
+
+describe('project 2 fields', () => {
+  test('an edit from before loads as it was', () => {
+    const old = { exposure: 0.5, contrast: 10, rotate90: 1, spots: [{ x: 0.2, y: 0.3, r: 0.02, sx: 0.25, sy: 0.3 }] }
+    const p = normalizeEdits(old)
+    expect(p.exposure).toBe(0.5)
+    expect(p.curves).toEqual({ rgb: IDENTITY_CURVE, r: IDENTITY_CURVE, g: IDENTITY_CURVE, b: IDENTITY_CURVE })
+    expect(Object.values(p.hsl).every((v) => v.h === 0 && v.s === 0 && v.l === 0)).toBe(true)
+    expect(p.grain).toEqual({ amount: 0, size: 25 })
+    expect(p.border).toEqual({ width: 0, color: '#ffffff' })
+    expect(p.areas).toEqual([])
+    expect(p.stickers).toEqual([])
+    expect(isIdentity(normalizeEdits({}))).toBe(true)
+  })
+
+  test('normalizes curves, hsl, grain and border', () => {
+    const p = normalizeEdits({
+      curves: { rgb: [[0.5, 0.7], [1, 1], [0, 0], [2, -1], 'x'], r: 'bad' },
+      hsl: { orange: { h: 500, s: -20 }, nope: { h: 1 } },
+      grain: { amount: 150, size: -3 },
+      border: { width: 99, color: 'red' }
+    })
+    expect(p.curves.rgb).toEqual([[0, 0], [0.5, 0.7], [1, 1]])
+    expect(p.curves.r).toEqual(IDENTITY_CURVE)
+    expect(p.hsl.orange).toEqual({ h: 100, s: -20, l: 0 })
+    expect('nope' in p.hsl).toBe(false)
+    expect(p.grain).toEqual({ amount: 100, size: 0 })
+    expect(p.border).toEqual({ width: 20, color: '#ffffff' })
+    expect(isIdentity({ ...DEFAULT_EDITS, grain: { amount: 10, size: 25 } })).toBe(false)
+    expect(isIdentity({ ...DEFAULT_EDITS, curves: { ...DEFAULT_EDITS.curves, g: [[0, 0.1], [1, 1]] } })).toBe(false)
+  })
+
+  test('normalizes areas, drawings and stickers', () => {
+    const area = { id: 'a1', name: 'Sky', kind: 'gradient', gradient: { x1: 0.5, y1: 0, x2: 0.5, y2: 0.4 }, adjust: { exposure: -1, bogus: 3, contrast: 500 } }
+    const p = normalizeEdits({
+      areas: [...Array.from({ length: 10 }, (_, i) => ({ ...area, id: `a${i}` })), { kind: 'nope' }],
+      marks: [{ type: 'draw', pts: [[0.1, 0.1], [0.2, 0.3]], size: 0.01, color: '#000000' }],
+      stickers: [{ kind: 'emoji', id: '😀', x: 0.5, y: 0.5, size: 0.2, angle: 30, flip: 1 }, { kind: 'emoji', id: '' }]
+    })
+    expect(p.areas).toHaveLength(8)
+    expect(p.areas[0]).toMatchObject({ id: 'a0', name: 'Sky', kind: 'gradient', hidden: false, invert: false, strokes: { add: [], remove: [] } })
+    expect(p.areas[0].adjust).toEqual({ exposure: -1, contrast: 100 })
+    expect(p.marks[0]).toMatchObject({ type: 'draw', pts: [[0.1, 0.1], [0.2, 0.3]], size: 0.01 })
+    expect(p.stickers).toEqual([{ kind: 'emoji', id: '😀', x: 0.5, y: 0.5, size: 0.2, angle: 30, flip: true }])
+    expect(isIdentity({ ...DEFAULT_EDITS, stickers: p.stickers })).toBe(false)
+    expect(isIdentity({ ...DEFAULT_EDITS, areas: p.areas })).toBe(false)
+  })
+
+  test('curveLut: identity, and a lifted midpoint', () => {
+    const id = curveLut(IDENTITY_CURVE)
+    expect(id).toHaveLength(256)
+    expect([id[0], id[128], id[255]]).toEqual([0, 128, 255])
+    const up = curveLut([[0, 0], [0.5, 0.7], [1, 1]])
+    expect(up[128]).toBeGreaterThan(170)
+    for (let i = 1; i < 256; i++) expect(up[i]).toBeGreaterThanOrEqual(up[i - 1])
+  })
+
+  test('the look carries curves, hsl and grain, never areas, border or stickers', () => {
+    const p: EditParams = {
+      ...DEFAULT_EDITS,
+      curves: { ...DEFAULT_EDITS.curves, rgb: [[0, 0.1], [1, 1]] },
+      hsl: { ...DEFAULT_EDITS.hsl, blue: { h: 0, s: -50, l: 0 } },
+      grain: { amount: 30, size: 40 },
+      border: { width: 5, color: '#000000' },
+      stickers: [{ kind: 'emoji', id: '😀', x: 0.5, y: 0.5, size: 0.2, angle: 0, flip: false }]
+    }
+    const pasted = withLook(DEFAULT_EDITS, lookOf(p))
+    expect(pasted.curves.rgb).toEqual([[0, 0.1], [1, 1]])
+    expect(pasted.hsl.blue.s).toBe(-50)
+    expect(pasted.grain).toEqual({ amount: 30, size: 40 })
+    expect(pasted.border.width).toBe(0)
+    expect(pasted.stickers).toEqual([])
+    expect(sameLook(lookOf(p), lookOf(DEFAULT_EDITS))).toBe(false)
+    // looks without them (Auto, built-in presets) reset them like other adjustments
+    expect(withLook(p, { contrast: 5 }).grain.amount).toBe(0)
+  })
+
+  test('turn and mirror leave areas and stickers where they are on the photo', () => {
+    const p: EditParams = {
+      ...DEFAULT_EDITS,
+      areas: normalizeEdits({ areas: [{ id: 'a', name: 'A', kind: 'radial', radial: { cx: 0.2, cy: 0.3, rx: 0.1, ry: 0.1, angle: 0, feather: 0.5 } }] }).areas,
+      stickers: [{ kind: 'emoji', id: '😀', x: 0.2, y: 0.3, size: 0.2, angle: 0, flip: false }]
+    }
+    expect(turnEdits(p, 1).areas).toEqual(p.areas)
+    expect(mirrorEdits(p).stickers).toEqual(p.stickers)
+  })
+
+  test('outputSize with a border', () => {
+    const p = { ...DEFAULT_EDITS, crop: { x: 0, y: 0, w: 0.5, h: 0.5 }, border: { width: 10, color: '#000000' } }
+    expect(outputSize(2000, 1000, p)).toEqual({ w: 1200, h: 700 })
   })
 })

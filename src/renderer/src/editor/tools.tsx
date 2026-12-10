@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { outputToSource, type EditParams, type Mark, type Stroke } from '@shared/edits'
+import {
+  outputToSource,
+  type EditParams,
+  type Mark,
+  type Sticker,
+  type Stroke
+} from '@shared/edits'
 import { pickSource } from './retouch'
+import { StickerPicker } from './StickerPicker'
+import { ACCESSORIES, artUrl } from './accessories'
 
 export type Tool = 'spot' | 'eye' | 'lighten' | 'darken' | Mark['type']
 const COLORS = ['#ff3b30', '#ffcc00', '#34c759', '#0a84ff', '#ffffff', '#000000']
@@ -14,7 +22,8 @@ const MARKUP: [Tool, string, string][] = [
   ['arrow', 'Arrow', 'Drag from start to tip'],
   ['box', 'Box', 'Drag across what to frame'],
   ['text', 'Text', 'Click where the text goes'],
-  ['hide', 'Hide', 'Drag across what to make unreadable']
+  ['hide', 'Hide', 'Drag across what to make unreadable'],
+  ['draw', 'Pen', 'Draw on the photo']
 ]
 const DRAGGED: Tool[] = ['arrow', 'box', 'hide']
 const ROUND: Tool[] = ['spot', 'eye', 'lighten', 'darken']
@@ -22,7 +31,8 @@ const NAMES: Record<Mark['type'], string> = {
   arrow: 'Arrow',
   box: 'Box',
   text: 'Text',
-  hide: 'Hidden part'
+  hide: 'Hidden part',
+  draw: 'Drawing'
 }
 
 export interface ToolState {
@@ -39,6 +49,12 @@ export function ToolPanel(props: {
   params: EditParams
   onState(s: ToolState): void
   onChange(p: EditParams): void
+  /** Put a sticker in the middle of the photo. */
+  onAddSticker(t: Pick<Sticker, 'kind' | 'id'>): void
+  /** Put this accessory on every face, or take it off them when it is on. */
+  onFaceFun(id: string): void
+  /** The accessory whose faces are being looked for. */
+  finding: string | null
 }): React.JSX.Element {
   const { state, params } = props
   const pick = (t: Tool): void => props.onState({ ...state, tool: state.tool === t ? null : t })
@@ -59,6 +75,20 @@ export function ToolPanel(props: {
   )
   const hint = [...RETOUCH, ...MARKUP].find(([t]) => t === state.tool)?.[2]
   const inMarkup = MARKUP.some(([t]) => t === state.tool)
+  const sizeSlider = (
+    <label className="slider">
+      <span>Size</span>
+      <span />
+      <input
+        type="range"
+        aria-label="Brush size"
+        min={4}
+        max={120}
+        value={state.size * 1000}
+        onChange={(e) => props.onState({ ...state, size: Number(e.target.value) / 1000 })}
+      />
+    </label>
+  )
   const retouched = params.spots.length + params.eyes.length + params.strokes.length
   return (
     <>
@@ -69,18 +99,7 @@ export function ToolPanel(props: {
           {state.tool && ROUND.includes(state.tool) && (
             <>
               <p className="muted tool-hint">{hint}. Esc when done.</p>
-              <label className="slider">
-                <span>Size</span>
-                <span />
-                <input
-                  type="range"
-                  aria-label="Brush size"
-                  min={4}
-                  max={120}
-                  value={state.size * 1000}
-                  onChange={(e) => props.onState({ ...state, size: Number(e.target.value) / 1000 })}
-                />
-              </label>
+              {sizeSlider}
             </>
           )}
           {retouched > 0 && (
@@ -100,6 +119,7 @@ export function ToolPanel(props: {
           {inMarkup && (
             <>
               <p className="muted tool-hint">{hint}. Esc when done.</p>
+              {state.tool === 'draw' && sizeSlider}
               {state.tool !== 'hide' && (
                 <div className="swatches">
                   {COLORS.map((c) => (
@@ -115,6 +135,27 @@ export function ToolPanel(props: {
               )}
             </>
           )}
+          <h4>Stickers</h4>
+          <StickerPicker onPick={(e) => props.onAddSticker({ kind: 'emoji', id: e })} />
+          <h4>Face fun</h4>
+          <div className="face-fun" aria-busy={!!props.finding}>
+            {ACCESSORIES.map((a) => {
+              const on = params.stickers.some((t) => t.kind === 'art' && t.id === a.id)
+              return (
+                <button
+                  key={a.id}
+                  aria-label={a.name}
+                  aria-pressed={on}
+                  title={on ? `${a.name}: tap to take off` : a.name}
+                  className={`${on ? 'on' : ''} ${props.finding === a.id ? 'finding' : ''}`}
+                  disabled={!!props.finding}
+                  onClick={() => props.onFaceFun(a.id)}
+                >
+                  <img alt="" src={artUrl(a.id)} />
+                </button>
+              )
+            })}
+          </div>
           {params.marks.length > 0 && (
             <div className="presets">
               {params.marks.map((m, i) => (
@@ -224,6 +265,46 @@ export function ToolOverlay(props: {
           if (Math.hypot(to.x - p0.x, to.y - p0.y) > 8)
             mark(state.tool as Mark['type'], src(p0), src(to))
         }
+      )
+      return
+    }
+    if (state.tool === 'draw') {
+      // the pen: one line, seen as it's drawn; its width is half the brush size
+      const key = `draw-${e.timeStamp}`
+      const before = params.marks
+      const pts: [number, number][] = [[x, y]]
+      let last = p0
+      const show = (): void =>
+        props.onChange(
+          {
+            ...latest.current,
+            marks: [
+              ...before,
+              {
+                type: 'draw',
+                x1: x,
+                y1: y,
+                x2: x,
+                y2: y,
+                text: '',
+                color: state.color,
+                pts: [...pts],
+                size: r / 2
+              }
+            ]
+          },
+          key
+        )
+      show()
+      track(
+        (ev) => {
+          const q = at(ev)
+          if (Math.hypot(q.x - last.x, q.y - last.y) < 2 || pts.length >= 3000) return
+          last = q
+          pts.push(src(q))
+          show()
+        },
+        () => props.onCommit()
       )
       return
     }

@@ -3,7 +3,7 @@ import type {
   MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, PhoneSyncState, Strictness, TimelineBucket, TrashLogEntry, TrashResult
 } from './types'
 import type { VideoJob } from './videoEdits'
-import type { EditParams } from './edits'
+import type { EditParams, FaceSpot } from './edits'
 import type { ModelInfo } from './models'
 
 export interface LibraryStatus {
@@ -195,6 +195,8 @@ export interface PicxInvokeApi {
   pickStylePicture(): Promise<string | null>
   /** Open a listed model's licence or source page in the browser (only the catalog's own links). */
   openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
+  /** The faces on a library photo (its id) or Clipboard picture (`clip-<id>`), for accessories; [] when none or unknown. */
+  findFaces(target: string): Promise<FaceSpot[]>
   /** Save it and have Send to phone send it; 'off' (nothing done) while Send to phone is off. */
   clipSend(id: string): Promise<'waiting' | 'off'>
   /** A photo as a JPEG to print, as shown: turned this many quarters, or a library photo's original. */
@@ -245,7 +247,7 @@ export const INVOKE_METHODS = [
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
   'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
   'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'clipItems', 'clipRemove', 'clipClear', 'clipCopy', 'clipSave', 'clipSend', 'clipSaveEdits', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer',
-  'listModels', 'refreshModels', 'addModel', 'removeModel', 'modelUsage', 'pickStylePicture', 'openModelLink'
+  'listModels', 'refreshModels', 'addModel', 'removeModel', 'modelUsage', 'pickStylePicture', 'openModelLink', 'findFaces'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]

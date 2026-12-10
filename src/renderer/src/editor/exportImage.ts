@@ -63,7 +63,7 @@ export async function renderFullRes(
       bitmap.close()
       if (styled && 'image' in styled) styled.image.close()
     }
-    const blob = await withMarks(canvas, params, sw, sh).convertToBlob({ type: 'image/png' })
+    const blob = await (await withMarks(canvas, params, sw, sh)).convertToBlob({ type: 'image/png' })
     return {
       bytes: new Uint8Array(await blob.arrayBuffer()),
       width,

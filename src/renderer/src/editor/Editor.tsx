@@ -6,12 +6,16 @@ import {
   lookOf,
   normalizeEdits,
   outputSize,
+  outputToSource,
+  photoSize,
   sameLook,
   turnEdits,
   withLook,
   type Adjustment,
   type CropRect,
-  type EditParams
+  type EditParams,
+  type FaceSpot,
+  type Sticker
 } from '@shared/edits'
 import type { ClipItem, MediaItem } from '@shared/types'
 import { Confirm } from '../components/Confirm'
@@ -29,11 +33,18 @@ import { MyPresets } from './MyPresets'
 import { lastTab, type EditorTab } from './editorTab'
 import { PanelTabs } from './PanelTabs'
 import { Section } from './Section'
+import { AreasPanel } from './AreasPanel'
+import { AreaOverlay } from './AreaOverlay'
+import type { BrushState } from './areas'
+import { CurvesEditor } from './CurvesEditor'
+import { HueMixer, RangeSlider } from './HueMixer'
 import { loadStyled, styleTarget } from './styled'
 import { StylesPanel } from './StylesPanel'
 import { useStyleModels } from './useStyleModels'
 import { isBuiltinStyle } from '@shared/models'
-import { drawMarks, withMarks } from './marks'
+import { drawMarks, photoAt, prepareStickers, stickerFrame, upright, withMarks } from './marks'
+import { StickerOverlay } from './StickerOverlay'
+import { accessory, placeAccessory } from './accessories'
 import { EditRenderer } from './renderer'
 import { Slider } from './Slider'
 import { ToolOverlay, ToolPanel, type ToolState } from './tools'
@@ -108,7 +119,9 @@ export async function renderToJpeg(
     const h = Math.max(1, Math.round(out.h * s))
     r.render(p, w, h)
     r.verifyOutput(w, h)
-    const blob = await withMarks(canvas, p, source.width, source.height).convertToBlob({
+    const blob = await (
+      await withMarks(canvas, p, source.width, source.height)
+    ).convertToBlob({
       type: 'image/jpeg',
       quality
     })
@@ -151,6 +164,15 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const [exporting, setExporting] = useState(false)
   const [box, setBox] = useState({ w: 800, h: 600 })
   const [tab, setTab] = useState<EditorTab>(lastTab)
+  const [areaId, setAreaId] = useState<string | null>(null)
+  const [areaBrush, setAreaBrush] = useState<BrushState>({ mode: null, size: 0.04 })
+  const [showArea, setShowArea] = useState(false)
+  const [sticker, setSticker] = useState<number | null>(null)
+  /** Faces on this photo, asked for once, the first time an accessory is put on. */
+  const faces = useRef<{ target: string; spots: Promise<FaceSpot[]> } | null>(null)
+  const [finding, setFinding] = useState<string | null>(null)
+  /** Bumped when stickers' pictures finish loading, to draw them. */
+  const [, setArtReady] = useState(0)
   const models = useStyleModels()
   const styleTo = clip ? styleTarget(`picx://clip/${clip.id}`) : String(item!.id)
   /** The AI style's picture in the renderer, and what it is of; or why there is none. */
@@ -287,7 +309,14 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     return () => ro.disconnect()
   }, [])
 
-  const shown: EditParams = before ? DEFAULT_EDITS : crop ? { ...params, crop: null } : params
+  // While cropping or using a tool on the photo, it is shown without its border, so the photo fills the canvas the tools map to.
+  const editing = !!crop || !!tools.tool || tab === 'areas'
+  const area = tab === 'areas' ? (params.areas.find((a) => a.id === areaId) ?? null) : null
+  const shown: EditParams = before
+    ? DEFAULT_EDITS
+    : editing
+      ? { ...params, crop: crop ? null : params.crop, border: { ...params.border, width: 0 } }
+      : params
   const src = source.current
   const out = src ? outputSize(src.width, src.height, shown) : { w: 1, h: 1 }
   const fit = Math.min((box.w - 40) / out.w, (box.h - 40) / out.h, 1)
@@ -299,7 +328,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     if (!r || !src || lost) return
     const dpr = window.devicePixelRatio || 1
     const [w, h] = [Math.round(cssW * dpr), Math.round(cssH * dpr)]
-    r.render(shown, w, h)
+    r.render(shown, w, h, { showArea: area && showArea ? area.id : undefined })
     const m = marksCanvas.current
     const ctx = m?.getContext('2d')
     if (m && ctx && canvas.current) {
@@ -309,6 +338,54 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     }
   })
 
+  useEffect(() => {
+    let alive = true
+    prepareStickers(params).then((fresh) => alive && fresh && setArtReady((n) => n + 1))
+    return () => {
+      alive = false
+    }
+  }, [params])
+  const addSticker = (t: Pick<Sticker, 'kind' | 'id'>): void => {
+    if (!src || params.stickers.length >= 100) return
+    const [x, y] = outputToSource(src.width, src.height, params, 0.5, 0.5)
+    const draft: Sticker = { ...t, x, y, size: 0.2, angle: 0, flip: false }
+    const at = photoAt(src.width, src.height, params, out.w, out.h)
+    const placed = { ...draft, ...upright(stickerFrame(src.width, src.height, draft, at)) }
+    setTools({ ...tools, tool: null })
+    setSticker(params.stickers.length)
+    apply({ ...params, stickers: [...params.stickers, placed] })
+  }
+  const faceFun = async (id: string): Promise<void> => {
+    const rule = accessory(id)?.anchor
+    if (!src || !rule) return
+    const isIt = (t: Sticker): boolean => t.kind === 'art' && t.id === id
+    if (params.stickers.some(isIt)) {
+      setSticker(null)
+      apply({ ...params, stickers: params.stickers.filter((t) => !isIt(t)) })
+      return
+    }
+    const target = styleTo ?? ''
+    if (faces.current?.target !== target)
+      faces.current = {
+        target,
+        spots: target ? window.picx.findFaces(target).catch(() => []) : Promise.resolve([])
+      }
+    setFinding(id)
+    const spots = await faces.current.spots
+    setFinding(null)
+    let placed = spots.flatMap((f) => placeAccessory(f, id, rule, src.width, src.height))
+    if (!placed.length) {
+      showNote('No faces found; drag it where you like')
+      const [x, y] = outputToSource(src.width, src.height, params, 0.5, 0.5)
+      const draft: Sticker = { kind: 'art', id, x, y, size: 0.3, angle: 0, flip: false }
+      const at = photoAt(src.width, src.height, params, out.w, out.h)
+      placed = [{ ...draft, ...upright(stickerFrame(src.width, src.height, draft, at)) }]
+    }
+    const now = history.current.current // edits may have changed while the faces were found
+    setTools({ ...tools, tool: null })
+    setSticker(placed.length === 1 ? now.stickers.length : null)
+    apply({ ...now, stickers: [...now.stickers, ...placed].slice(0, 100) })
+  }
   const setAdjust = (k: Adjustment, v: number): void =>
     apply({ ...params, [k]: v, preset: null }, k)
   const choosePreset = (id: string): void => {
@@ -340,8 +417,8 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     apply({ ...params, [`flip${axis}`]: !params[`flip${axis}`], crop: mirrored, ...persp })
   }
   const frameAspect = src
-    ? outputSize(src.width, src.height, { ...params, crop: null }).w /
-      outputSize(src.width, src.height, { ...params, crop: null }).h
+    ? photoSize(src.width, src.height, { ...params, crop: null }).w /
+      photoSize(src.width, src.height, { ...params, crop: null }).h
     : 1
   const cropAspect = crop?.aspect === 'original' ? frameAspect : (crop?.aspect ?? null)
   const startCrop = (): void => {
@@ -404,7 +481,13 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         else startCrop()
       } else if (e.key === 'Enter' && crop) applyCrop()
       else if (e.key === 'Escape')
-        crop ? setCrop(null) : tools.tool ? setTools({ ...tools, tool: null }) : requestClose()
+        crop
+          ? setCrop(null)
+          : tools.tool
+            ? setTools({ ...tools, tool: null })
+            : sticker !== null && tab === 'markup'
+              ? setSticker(null)
+              : requestClose()
       else return
       e.preventDefault()
       e.stopPropagation()
@@ -474,6 +557,38 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                 className="marks-canvas"
                 style={{ width: cssW, height: cssH }}
               />
+              {area && src && !crop && !before && (
+                <AreaOverlay
+                  area={area}
+                  params={shown}
+                  srcW={src.width}
+                  srcH={src.height}
+                  width={cssW}
+                  height={cssH}
+                  brush={areaBrush}
+                  unit={(cssW / out.w) * Math.max(src.width, src.height)}
+                  onChange={(a, key) =>
+                    apply(
+                      { ...params, areas: params.areas.map((x) => (x.id === a.id ? a : x)) },
+                      key
+                    )
+                  }
+                  onCommit={commit}
+                />
+              )}
+              {tab === 'markup' && !tools.tool && src && !crop && !before && (
+                <StickerOverlay
+                  params={shown}
+                  srcW={src.width}
+                  srcH={src.height}
+                  width={cssW}
+                  height={cssH}
+                  selected={sticker !== null && sticker < params.stickers.length ? sticker : null}
+                  onSelect={setSticker}
+                  onChange={apply}
+                  onCommit={commit}
+                />
+              )}
               {tools.tool && src && !crop && !before && (
                 <ToolOverlay
                   state={{ ...tools, tool: tools.tool }}
@@ -610,7 +725,109 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                   />
                 ))}
               </Section>
+              <Section id="curves" title="Curves" open={false}>
+                <CurvesEditor
+                  curves={params.curves}
+                  onChange={(c, key) => apply({ ...params, curves: c, preset: null }, key)}
+                  onCommit={commit}
+                />
+              </Section>
+              <Section id="hue" title="Colour by hue" open={false}>
+                <HueMixer
+                  hsl={params.hsl}
+                  onChange={(h, key) => apply({ ...params, hsl: h, preset: null }, key)}
+                  onCommit={commit}
+                />
+              </Section>
+              <Section id="effects" title="Effects" open={false}>
+                <RangeSlider
+                  label="Grain"
+                  min={0}
+                  max={100}
+                  value={params.grain.amount}
+                  testId="grain-amount"
+                  onChange={(v) =>
+                    apply(
+                      { ...params, grain: { ...params.grain, amount: v }, preset: null },
+                      'grain-amount'
+                    )
+                  }
+                  onCommit={commit}
+                />
+                <RangeSlider
+                  label="Grain size"
+                  min={0}
+                  max={100}
+                  value={params.grain.size}
+                  testId="grain-size"
+                  onChange={(v) =>
+                    apply(
+                      { ...params, grain: { ...params.grain, size: v }, preset: null },
+                      'grain-size'
+                    )
+                  }
+                  onCommit={commit}
+                />
+                <RangeSlider
+                  label="Border"
+                  min={0}
+                  max={20}
+                  value={params.border.width}
+                  testId="border-width"
+                  onChange={(v) =>
+                    apply({ ...params, border: { ...params.border, width: v } }, 'border-width')
+                  }
+                  onCommit={commit}
+                />
+                <div className="swatches border-colours">
+                  {[
+                    ['#ffffff', 'White border'],
+                    ['#000000', 'Black border'],
+                    ['#f3ede2', 'Cream border'],
+                    ['#7d7d7d', 'Grey border']
+                  ].map(([c, label]) => (
+                    <button
+                      key={c}
+                      aria-label={label}
+                      title={label}
+                      className={params.border.color === c ? 'on' : ''}
+                      style={{ background: c }}
+                      onClick={() =>
+                        apply({ ...params, border: { width: params.border.width || 4, color: c } })
+                      }
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Border colour"
+                    value={params.border.color}
+                    onChange={(e) =>
+                      apply(
+                        {
+                          ...params,
+                          border: { width: params.border.width || 4, color: e.target.value }
+                        },
+                        'border-colour'
+                      )
+                    }
+                    onBlur={commit}
+                  />
+                </div>
+              </Section>
             </>
+          )}
+          {tab === 'areas' && (
+            <AreasPanel
+              params={params}
+              selected={areaId}
+              onSelect={setAreaId}
+              brush={areaBrush}
+              onBrush={setAreaBrush}
+              showOverlay={showArea}
+              onShowOverlay={setShowArea}
+              onChange={apply}
+              onCommit={commit}
+            />
           )}
           {tab === 'styles' && (
             <StylesPanel
@@ -721,6 +938,9 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                 setTools(s)
               }}
               onChange={(p) => apply(p)}
+              onAddSticker={addSticker}
+              onFaceFun={faceFun}
+              finding={finding}
             />
           )}
         </aside>
@@ -737,7 +957,17 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         </Confirm>
       )}
       {exporting && src && item && (
-        <ExportDialog item={item} params={params} onClose={() => setExporting(false)} />
+        <ExportDialog
+          item={item}
+          params={params}
+          aspect={
+            src
+              ? outputSize(src.width, src.height, params).w /
+                outputSize(src.width, src.height, params).h
+              : 1
+          }
+          onClose={() => setExporting(false)}
+        />
       )}
     </div>
   )

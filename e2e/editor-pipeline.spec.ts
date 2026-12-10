@@ -133,3 +133,99 @@ test('the vignette darkens or lightens the corners only', async () => {
     expect(Math.abs(out[(3 * 8 + 3) * 4] - 128)).toBeLessThanOrEqual(1)
   }
 })
+
+/** 4×1: orange, blue, mid-grey, dark red. */
+const IMG4 = [255, 140, 0, 255, 30, 60, 230, 255, 128, 128, 128, 255, 140, 20, 20, 255]
+const run4 = (p: Partial<EditParams>) => run(p, 4, 1, IMG4, 4, 1)
+const curve = (pts: [number, number][]) => ({ ...DEFAULT_EDITS.curves, rgb: pts })
+
+test('the RGB curve lifts the midtones', async () => {
+  const [g] = px(await run4({ curves: curve([[0, 0], [0.5, 0.7], [1, 1]]) }), 2)
+  expect(g).toBeGreaterThan(165)
+})
+
+test('the red curve only changes red', async () => {
+  const out = px(await run4({ curves: { ...DEFAULT_EDITS.curves, r: [[0, 0], [0.5, 0.25], [1, 1]] } }), 2)
+  expect(out[0]).toBeLessThan(90)
+  expect(Math.abs(out[1] - 128)).toBeLessThanOrEqual(2)
+  expect(Math.abs(out[2] - 128)).toBeLessThanOrEqual(2)
+})
+
+test('an orange hue shift moves orange toward yellow and leaves blue', async () => {
+  const out = await run4({ hsl: { ...DEFAULT_EDITS.hsl, orange: { h: 100, s: 0, l: 0 } } })
+  expect(px(out, 0)[1]).toBeGreaterThan(170) // more green in the orange: yellower
+  expect(px(out, 1)).toEqual(px(await run4({}), 1))
+})
+
+test('blue saturation −100 greys blues only', async () => {
+  const out = await run4({ hsl: { ...DEFAULT_EDITS.hsl, blue: { h: 0, s: -100, l: 0 } } })
+  const [r, g, b] = px(out, 1)
+  expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(25)
+  expect(px(out, 0)).toEqual(px(await run4({}), 0))
+})
+
+test('grain adds noise around the same brightness, the same in two renders', async () => {
+  const grey = Array.from({ length: 64 * 64 }, () => [128, 128, 128, 255]).flat()
+  const g1 = await run({ grain: { amount: 80, size: 0 } }, 64, 64, grey, 64, 64)
+  const g2 = await run({ grain: { amount: 80, size: 0 } }, 64, 64, grey, 64, 64)
+  expect(g1).toEqual(g2)
+  const reds = g1.filter((_, i) => i % 4 === 0)
+  const mean = reds.reduce((a, b) => a + b, 0) / reds.length
+  expect(Math.abs(mean - 128)).toBeLessThan(6)
+  expect(Math.max(...reds) - Math.min(...reds)).toBeGreaterThan(20)
+})
+
+test('a border surrounds the photo in its colour', async () => {
+  const grey = Array.from({ length: 8 * 8 }, () => [128, 128, 128, 255]).flat()
+  // 8 × 8 with 25 % (2 px) all round: 12 × 12
+  const out = await run({ border: { width: 25, color: '#ff0000' } }, 12, 12, grey, 8, 8)
+  expect(px(out, 0)).toEqual([255, 0, 0])
+  expect(px(out, 12 * 6 + 6)).toEqual([128, 128, 128])
+  expect(px(out, 12 * 6 + 1)).toEqual([255, 0, 0])
+})
+
+const G16 = Array.from({ length: 16 * 16 }, () => [128, 128, 128, 255]).flat()
+const area = (a: Record<string, unknown>): EditParams['areas'][number] => ({ id: 'a', name: 'A', hidden: false, invert: false, strokes: { add: [], remove: [] }, ...a }) as unknown as EditParams['areas'][number]
+const run16 = (p: Partial<EditParams>) => run(p, 16, 16, G16, 16, 16)
+const at = (out: number[], x: number, y: number) => px(out, y * 16 + x)[0]
+
+test('a gradient area darkens one side only', async () => {
+  const out = await run16({ areas: [area({ kind: 'gradient', gradient: { x1: 0, y1: 0.5, x2: 0.5, y2: 0.5 }, adjust: { exposure: -2 } })] as EditParams['areas'] })
+  expect(at(out, 0, 8)).toBeLessThan(80)
+  expect(Math.abs(at(out, 15, 8) - 128)).toBeLessThanOrEqual(1)
+})
+
+test('a radial area brightens inside, and outside when inverted', async () => {
+  const r = { cx: 0.5, cy: 0.5, rx: 0.2, ry: 0.2, angle: 0, feather: 0.2 }
+  const inside = await run16({ areas: [area({ kind: 'radial', radial: r, adjust: { exposure: 1.5 } })] as EditParams['areas'] })
+  expect(at(inside, 8, 8)).toBeGreaterThan(170)
+  expect(Math.abs(at(inside, 0, 0) - 128)).toBeLessThanOrEqual(1)
+  const outside = await run16({ areas: [area({ kind: 'radial', radial: r, invert: true, adjust: { exposure: 1.5 } })] as EditParams['areas'] })
+  expect(Math.abs(at(outside, 8, 8) - 128)).toBeLessThanOrEqual(1)
+  expect(at(outside, 0, 0)).toBeGreaterThan(170)
+})
+
+test('a hidden area changes nothing', async () => {
+  const out = await run16({ areas: [area({ kind: 'gradient', hidden: true, gradient: { x1: 0, y1: 0.5, x2: 0.5, y2: 0.5 }, adjust: { exposure: -2 } })] as EditParams['areas'] })
+  expect(Math.abs(at(out, 0, 8) - 128)).toBeLessThanOrEqual(1)
+})
+
+test('brush add and remove shape an area', async () => {
+  const stroke = (x: number) => ({ pts: [[x, 0.1], [x, 0.9]] as [number, number][], r: 0.08, amount: 1 })
+  const out = await run16({
+    areas: [area({ kind: 'brush', strokes: { add: [stroke(0.1)], remove: [] }, adjust: { saturation: 0, exposure: 1.5 } })] as EditParams['areas']
+  })
+  expect(at(out, 1, 8)).toBeGreaterThan(170)
+  expect(Math.abs(at(out, 14, 8) - 128)).toBeLessThanOrEqual(1)
+  const r = { cx: 0.5, cy: 0.5, rx: 0.4, ry: 0.4, angle: 0, feather: 0.05 }
+  const cut = await run16({ areas: [area({ kind: 'radial', radial: r, strokes: { add: [], remove: [stroke(0.5)] }, adjust: { exposure: 1.5 } })] as EditParams['areas'] })
+  expect(Math.abs(at(cut, 8, 8) - 128)).toBeLessThanOrEqual(2)
+  expect(at(cut, 4, 8)).toBeGreaterThan(170)
+})
+
+test('areas follow a quarter turn', async () => {
+  // the left of the photo, turned clockwise, is the top
+  const out = await run16({ rotate90: 1, areas: [area({ kind: 'gradient', gradient: { x1: 0, y1: 0.5, x2: 0.5, y2: 0.5 }, adjust: { exposure: -2 } })] as EditParams['areas'] })
+  expect(at(out, 8, 0)).toBeLessThan(80)
+  expect(Math.abs(at(out, 8, 15) - 128)).toBeLessThanOrEqual(1)
+})
