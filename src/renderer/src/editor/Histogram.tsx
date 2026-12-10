@@ -4,14 +4,20 @@ const W = 256
 const H = 64
 
 /** How dark to light the edited photo is, from what's on the editor's canvas. Redrawn after each change. */
-export function Histogram(props: { canvas: React.RefObject<HTMLCanvasElement | null>; version: unknown }): React.JSX.Element {
+export function Histogram(props: {
+  canvas: React.RefObject<HTMLCanvasElement | null>
+  version: unknown
+}): React.JSX.Element {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const t = setTimeout(() => {
       const src = props.canvas.current
       const out = ref.current?.getContext('2d')
       if (!src?.width || !out) return
-      const small = new OffscreenCanvas(160, Math.max(1, Math.round((160 * src.height) / src.width)))
+      const small = new OffscreenCanvas(
+        160,
+        Math.max(1, Math.round((160 * src.height) / src.width))
+      )
       const ctx = small.getContext('2d', { willReadFrequently: true })!
       ctx.drawImage(src, 0, 0, small.width, small.height)
       const px = ctx.getImageData(0, 0, small.width, small.height).data
@@ -25,12 +31,22 @@ export function Histogram(props: { canvas: React.RefObject<HTMLCanvasElement | n
         out.fillStyle = ['#c0392b', '#2e9e57', '#3a6fd8'][c]
         out.beginPath()
         out.moveTo(0, H)
-        for (let x = 0; x < W; x++) out.lineTo(x, H - Math.min(H, (Math.sqrt(b[x]) / Math.sqrt(top)) * H))
+        for (let x = 0; x < W; x++)
+          out.lineTo(x, H - Math.min(H, (Math.sqrt(b[x]) / Math.sqrt(top)) * H))
         out.lineTo(W, H)
         out.fill()
       })
     }, 60)
     return () => clearTimeout(t)
   }, [props.canvas, props.version])
-  return <canvas ref={ref} className="histogram" width={W} height={H} title="Dark to light" data-testid="histogram" />
+  return (
+    <canvas
+      ref={ref}
+      className="histogram"
+      width={W}
+      height={H}
+      title="Dark to light"
+      data-testid="histogram"
+    />
+  )
 }

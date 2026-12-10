@@ -4,6 +4,7 @@ import type {
 } from './types'
 import type { VideoJob } from './videoEdits'
 import type { EditParams } from './edits'
+import type { ModelInfo } from './models'
 
 export interface LibraryStatus {
   scanning: boolean
@@ -180,6 +181,20 @@ export interface PicxInvokeApi {
   clipSave(id: string): Promise<number>
   /** Edits made to it on the Clipboard page, with the picture they make (PNG); null and null take them off. */
   clipSaveEdits(id: string, edits: EditParams | null, png: Uint8Array | null): Promise<void>
+  /** AI models in the catalog, with what is downloaded. */
+  listModels(): Promise<ModelInfo[]>
+  /** Fetch the latest catalog from the picx repo first (falls back to the last good copy). */
+  refreshModels(): Promise<ModelInfo[]>
+  /** Download and check a model; progress and the result arrive through onModels and listModels. */
+  addModel(id: string): Promise<void>
+  /** Cancel its download, or delete it and the styled pictures made with it. */
+  removeModel(id: string): Promise<void>
+  /** How many photos' edits use this style. */
+  modelUsage(id: string): Promise<number>
+  /** Ask for a picture whose look "your own style" copies; returns its ref, or null when cancelled. */
+  pickStylePicture(): Promise<string | null>
+  /** Open a listed model's licence or source page in the browser (only the catalog's own links). */
+  openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
   /** Save it and have Send to phone send it; 'off' (nothing done) while Send to phone is off. */
   clipSend(id: string): Promise<'waiting' | 'off'>
   /** A photo as a JPEG to print, as shown: turned this many quarters, or a library photo's original. */
@@ -206,6 +221,7 @@ export interface PicxEventsApi {
   onVideoProgress(cb: (done: number) => void): () => void
   onShowMedia(cb: () => void): () => void
   onClipItems(cb: () => void): () => void
+  onModels(cb: () => void): () => void
 }
 
 export type PicxApi = PicxInvokeApi & PicxEventsApi
@@ -228,7 +244,8 @@ export const INVOKE_METHODS = [
   'putBackInCollection', 'refreshCollections',
   'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
   'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
-  'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'clipItems', 'clipRemove', 'clipClear', 'clipCopy', 'clipSave', 'clipSend', 'clipSaveEdits', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer'
+  'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'clipItems', 'clipRemove', 'clipClear', 'clipCopy', 'clipSave', 'clipSend', 'clipSaveEdits', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer',
+  'listModels', 'refreshModels', 'addModel', 'removeModel', 'modelUsage', 'pickStylePicture', 'openModelLink'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
@@ -242,6 +259,7 @@ export const EVT_UPDATE_STATUS = 'picx:event:updateStatus'
 export const EVT_PHONE_STATUS = 'picx:event:phoneStatus'
 export const EVT_PHONE_SYNC = 'picx:event:phoneSync'
 export const EVT_CLIP_ITEMS = 'picx:event:clipItems'
+export const EVT_MODELS = 'picx:event:models'
 export const EVT_VIDEO_PROGRESS = 'picx:event:videoProgress'
 export const EVT_QUICK = 'picx:event:quick'
 export const EVT_SHOW_MEDIA = 'picx:event:showMedia'

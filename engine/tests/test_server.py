@@ -357,3 +357,47 @@ def test_accents_and_emoji_arrive_whatever_the_systems_encoding(tmp_path, models
     utf8 = ask("utf-8")
     assert len(utf8) == 2
     assert ask("cp1252") == utf8
+
+
+def _identity_model(path):
+    import onnx
+    from onnx import TensorProto, helper
+
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, "H", "W", 3])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, None)
+    m = helper.make_model(helper.make_graph([helper.make_node("Identity", ["x"], ["y"])], "t", [x], [y]), opset_imports=[helper.make_opsetid("", 13)])
+    m.ir_version = 8
+    onnx.save(m, path)
+    return str(path)
+
+
+RECIPE = {"layout": "nhwc", "range": "0..1", "channels": "rgb", "multiple": 8, "fixed": None, "maxSide": 8000}
+
+
+def test_stylize_while_analysing(tmp_path, engine_factory):
+    db, cache = setup_library(tmp_path)
+    write_jpeg(tmp_path / "photo.jpg", checker())
+    model = _identity_model(tmp_path / "m.onnx")
+    e = engine_factory(db, cache)
+    e.call("pause")
+    e.call("analyze", ids=None, mode="auto", foreground=True)
+    r = e.call("stylize", photo=str(tmp_path / "photo.jpg"), model=model, recipe=RECIPE, out=str(tmp_path / "o.png"))
+    assert r["result"]["width"] > 0 and (tmp_path / "o.png").exists()
+    bad = e.call("stylize", photo=str(tmp_path / "photo.jpg"), model=str(tmp_path / "nope.onnx"), recipe=RECIPE, out=str(tmp_path / "x.png"))
+    assert "model" in bad["error"]
+    e.call("resume")
+    e.wait(lambda m: m.get("event") == "groups")
+
+
+def test_stylize_keeps_the_engine_from_idling_out(tmp_path, engine_factory):
+    from PIL import Image
+
+    db, cache = setup_library(tmp_path)
+    Image.fromarray(np.random.default_rng(0).integers(0, 256, (5000, 5000, 3), dtype=np.uint8)).save(tmp_path / "big.png")
+    model = _identity_model(tmp_path / "m.onnx")
+    e = engine_factory(db, cache, "--idle-timeout", "1")
+    started = time.time()
+    r = e.call("stylize", photo=str(tmp_path / "big.png"), model=model, recipe=RECIPE, out=str(tmp_path / "o.png"))
+    assert time.time() - started > 1.5, "the photo should take longer than the idle timeout"
+    assert r["result"] == {"width": 5000, "height": 5000}
+    e.wait(lambda m: m.get("event") == "idle", timeout=10)

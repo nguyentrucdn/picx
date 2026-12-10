@@ -15,14 +15,28 @@ export function registerSchemePrivileges(): void {
   ])
 }
 
+/** The full-resolution picture of a photo as a file the engine can read (generated for HEIC and RAW); null if it can't be. */
+export async function fullResFile(db: Db, userData: string, tokens: ProbeTokens, id: number): Promise<string | null> {
+  const r = resolveMediaUrl(db, userData, `picx://fullres/${id}`, tokens)
+  if (!r) return null
+  if (existsSync(r.file)) return r.file
+  return r.generateFrom && (await makeFullRes(r.generateFrom, r.file)) ? r.file : null
+}
+
 export function handlePicxProtocol(
   db: Db,
   userData: string,
   tokens: ProbeTokens,
   quick: QuickFiles,
-  clip: (id: string, original: boolean) => string | null = () => null
+  clip: (id: string, original: boolean) => string | null = () => null,
+  /** More routes, tried first; each answers its own URLs and returns null for the rest. */
+  routes: ((url: string) => Promise<Response | null>)[] = []
 ): void {
   protocol.handle('picx', async (req) => {
+    for (const route of routes) {
+      const res = await route(req.url)
+      if (res) return res
+    }
     // a picture of the Clipboard page: picx://clip/<id>, as edited; ?original=1 as copied (for the editor)
     const c = /^picx:\/\/clip\/([0-9a-f]{16})(?:[?#]|$)/.exec(req.url)
     const clipFile = c ? clip(c[1], new URL(req.url).searchParams.get('original') === '1') : null

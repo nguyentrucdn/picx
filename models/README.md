@@ -1,0 +1,27 @@
+# AI models for photo styles
+
+`catalog.json` lists the models picx offers in Settings › AI models. picx ships this file and refreshes it from
+`main` of this repository, so adding or fixing a model is an edit here, not a new picx release. Models are never
+shipped: each is downloaded when the user ticks it, from its `url`, and used only if its size (`bytes`) and `sha256`
+match.
+
+## Adding a model
+
+1. Find an ONNX file that runs on onnxruntime 1.23. Link to the original when it can be used as published (pin Hugging
+   Face links to a commit: `/resolve/<commit>/`). When it must be changed (for example it only takes one picture size),
+   add it to `engine/scripts/convert_models.py` and attach the result to the `models-v1` release of this repository.
+2. Add an entry: `id` (`a-z0-9-`), `group`, `name`, `use: "style"`, `url`, `licence`, `licenceUrl`, `sourceUrl`,
+   `sample` (`<id>.jpg`), an optional `note`, and the `recipe`: `layout` (`nchw`/`nhwc`), `range` (`0..1`, `-1..1`,
+   `0..255`), optional `outRange`, `channels` (`rgb`/`bgr`), `multiple`, `fixed` (`[w, h]` or `null`), `maxSide`, and
+   `styleImage: { size }` for models that copy the look of a second picture. Put zeros in `sha256` and `bytes: 1`.
+3. `cd engine && uv run python scripts/check_models.py --out <scratch> --fill` downloads every model, fills in the new
+   sizes and checksums, runs each on `source.jpg` (or `--photos portrait.jpg` for portrait styles) and writes a contact sheet to look at.
+4. Make `samples/<id>.jpg` (320 px) from its result, and bump `updated`.
+
+Only offer models whose licence allows picx's use; say "Non-commercial" when that is all it allows.
+
+`source.jpg`: "Jenny Lake Spring Thaw Teewinot Mountain", Grand Teton National Park, U.S. National Park Service,
+public domain, https://commons.wikimedia.org/wiki/File:Jenny_Lake_Spring_Thaw_Teewinot_Mountain_(52111826942).jpg
+
+`portrait.jpg` (samples of the portrait styles): Kalpana Chawla, NASA photo portrait, public domain,
+https://commons.wikimedia.org/wiki/File:Kalpana_Chawla,_NASA_photo_portrait_in_orange_suit.jpg

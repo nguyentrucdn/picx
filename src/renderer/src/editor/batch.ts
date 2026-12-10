@@ -11,7 +11,11 @@ export interface BatchResult {
 }
 
 /** Edit photos one after another; `progress` returning false stops after the current one. */
-export async function batchEdit(ids: number[], what: BatchEdit, progress: (done: number) => boolean): Promise<BatchResult> {
+export async function batchEdit(
+  ids: number[],
+  what: BatchEdit,
+  progress: (done: number) => boolean
+): Promise<BatchResult> {
   const r = { done: 0, failed: 0 }
   for (const [i, id] of ids.entries()) {
     if (!progress(i)) break
@@ -21,8 +25,7 @@ export async function batchEdit(ids: number[], what: BatchEdit, progress: (done:
       if (what.kind === 'remove') {
         await window.picx.revertEdits(id)
         useApp.setState({ lastEdit: { id, version: 0 } })
-      }
-      else {
+      } else {
         let look: Partial<Look>
         if (what.kind === 'paste') look = what.look
         else {
@@ -42,7 +45,9 @@ export async function batchEdit(ids: number[], what: BatchEdit, progress: (done:
 
 /** The photos among these (videos and unreadable files can't be edited), and how many already have edits. */
 export async function editable(ids: number[]): Promise<{ ids: number[]; edited: number }> {
-  const items = (await Promise.all(ids.map((id) => window.picx.getMedia(id)))).filter((m) => m && m.kind === 'photo' && m.thumbState === 'ready')
+  const items = (await Promise.all(ids.map((id) => window.picx.getMedia(id)))).filter(
+    (m) => m && m.kind === 'photo' && m.thumbState === 'ready'
+  )
   return { ids: items.map((m) => m!.id), edited: items.filter((m) => m!.editVersion > 0).length }
 }
 

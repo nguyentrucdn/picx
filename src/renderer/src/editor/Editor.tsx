@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  DEFAULT_EDITS, PRESETS, PRESET_LABELS, lookOf, normalizeEdits, outputSize, sameLook, turnEdits, withLook, type Adjustment, type CropRect, type EditParams
+  DEFAULT_EDITS,
+  PRESETS,
+  PRESET_LABELS,
+  lookOf,
+  normalizeEdits,
+  outputSize,
+  sameLook,
+  turnEdits,
+  withLook,
+  type Adjustment,
+  type CropRect,
+  type EditParams
 } from '@shared/edits'
 import type { ClipItem, MediaItem } from '@shared/types'
 import { Confirm } from '../components/Confirm'
@@ -15,6 +26,13 @@ import { ExportDialog } from './ExportDialog'
 import { Histogram } from './Histogram'
 import { EditHistory } from './history'
 import { MyPresets } from './MyPresets'
+import { lastTab, type EditorTab } from './editorTab'
+import { PanelTabs } from './PanelTabs'
+import { Section } from './Section'
+import { loadStyled, styleTarget } from './styled'
+import { StylesPanel } from './StylesPanel'
+import { useStyleModels } from './useStyleModels'
+import { isBuiltinStyle } from '@shared/models'
 import { drawMarks, withMarks } from './marks'
 import { EditRenderer } from './renderer'
 import { Slider } from './Slider'
@@ -70,21 +88,34 @@ export async function loadBitmap(src: string, max: number): Promise<ImageBitmap>
   })
 }
 
-export async function renderToJpeg(source: ImageBitmap, p: EditParams, maxSide: number, quality = 0.9): Promise<Uint8Array> {
+/** `target`: the photo, as picx://styled/ names it (styleTarget); needed to draw an AI style. */
+export async function renderToJpeg(
+  source: ImageBitmap,
+  p: EditParams,
+  maxSide: number,
+  target: string | null = null,
+  quality = 0.9
+): Promise<Uint8Array> {
+  const styled = await loadStyled(target, p.style)
   const out = outputSize(source.width, source.height, p)
   const s = Math.min(1, maxSide / Math.max(out.w, out.h))
   const canvas = new OffscreenCanvas(1, 1)
   const r = new EditRenderer(canvas)
   try {
     r.setSource(source, source.width, source.height)
+    if (styled && 'image' in styled) r.setStyled(styled.image)
     const w = Math.max(1, Math.round(out.w * s))
     const h = Math.max(1, Math.round(out.h * s))
     r.render(p, w, h)
     r.verifyOutput(w, h)
-    const blob = await withMarks(canvas, p, source.width, source.height).convertToBlob({ type: 'image/jpeg', quality })
+    const blob = await withMarks(canvas, p, source.width, source.height).convertToBlob({
+      type: 'image/jpeg',
+      quality
+    })
     return new Uint8Array(await blob.arrayBuffer())
   } finally {
     r.dispose()
+    if (styled && 'image' in styled) styled.image.close()
   }
 }
 
@@ -95,7 +126,8 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const key = clip ? clip.id : item!.id
   const name = clip ? 'Clipboard picture' : item!.name
   const closeLibrary = useApp((s) => s.closeEditor)
-  const close = (saved?: { id: number; version: number }): void => (clip ? useApp.setState({ editingClip: null }) : closeLibrary(saved))
+  const close = (saved?: { id: number; version: number }): void =>
+    clip ? useApp.setState({ editingClip: null }) : closeLibrary(saved)
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<EditRenderer | null>(null)
@@ -108,7 +140,9 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const [lost, setLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
   const [before, setBefore] = useState(false)
-  const [crop, setCrop] = useState<{ rect: CropRect; aspect: number | 'original' | null } | null>(null)
+  const [crop, setCrop] = useState<{ rect: CropRect; aspect: number | 'original' | null } | null>(
+    null
+  )
   const [tools, setTools] = useState<ToolState>({ tool: null, size: 0.02, color: '#ff3b30' })
   const marksCanvas = useRef<HTMLCanvasElement>(null)
   const [saving, setSaving] = useState(false)
@@ -116,6 +150,12 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const [note, showNote] = useNote()
   const [exporting, setExporting] = useState(false)
   const [box, setBox] = useState({ w: 800, h: 600 })
+  const [tab, setTab] = useState<EditorTab>(lastTab)
+  const models = useStyleModels()
+  const styleTo = clip ? styleTarget(`picx://clip/${clip.id}`) : String(item!.id)
+  /** The AI style's picture in the renderer, and what it is of; or why there is none. */
+  const styled = useRef<{ key: string; image: ImageBitmap | null }>({ key: '', image: null })
+  const [styleMissing, setStyleMissing] = useState<string | null>(null)
 
   const apply = useCallback((next: EditParams, key?: string) => {
     history.current.set(next, key)
@@ -132,12 +172,21 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     const openedAt = Date.now()
     ;(async () => {
       try {
-        const saved = clip ? (clip.edits ? { params: clip.edits, derivativesReady: true } : null) : await window.picx.getEdits(item!.id)
+        const saved = clip
+          ? clip.edits
+            ? { params: clip.edits, derivativesReady: true }
+            : null
+          : await window.picx.getEdits(item!.id)
         const initial = saved ? normalizeEdits(saved.params) : DEFAULT_EDITS
         history.current = new EditHistory(initial)
         if (!alive) return
         setParams(initial)
-        const preview = await loadBitmap(clip ? `picx://clip/${clip.id}?original=1&open=${openedAt}` : `picx://preview/${item!.id}?edited=0&open=${openedAt}`, PREVIEW_MAX)
+        const preview = await loadBitmap(
+          clip
+            ? `picx://clip/${clip.id}?original=1&open=${openedAt}`
+            : `picx://preview/${item!.id}?edited=0&open=${openedAt}`,
+          PREVIEW_MAX
+        )
         if (!alive) return
         source.current = preview
         renderer.current?.setSource(preview, preview.width, preview.height)
@@ -145,12 +194,15 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         if (clip) return // the picture itself: nothing sharper to come
         if (saved && !saved.derivativesReady) {
           // The file changed on disk (or the cache was cleared): rebuild the edited thumb/preview.
-          const jpeg = await renderToJpeg(preview, initial, SAVE_PREVIEW_MAX)
+          const jpeg = await renderToJpeg(preview, initial, SAVE_PREVIEW_MAX, String(item!.id))
           if (!alive) return
           const version = await window.picx.saveEdits(item!.id, initial, jpeg)
           useApp.setState({ lastEdit: { id: item!.id, version } })
         }
-        const full = await loadBitmap(`picx://fullres/${item!.id}?open=${openedAt}`, Math.min(PREVIEW_MAX, renderer.current?.maxTextureSize || PREVIEW_MAX))
+        const full = await loadBitmap(
+          `picx://fullres/${item!.id}?open=${openedAt}`,
+          Math.min(PREVIEW_MAX, renderer.current?.maxTextureSize || PREVIEW_MAX)
+        )
         if (!alive) return
         const previous = source.current
         source.current = full
@@ -181,6 +233,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         bump((n) => n + 1)
       })
       if (source.current) r.setSource(source.current, source.current.width, source.current.height)
+      if (styled.current.image) r.setStyled(styled.current.image)
       renderer.current = r
       setLost(false)
       bump((n) => n + 1)
@@ -190,6 +243,40 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       return undefined
     }
   }, [canvasKey])
+
+  // An AI style: fetch the photo as its model made it (the engine may take a few seconds the first time).
+  const aiStyle = params.style && !isBuiltinStyle(params.style.id) ? params.style : null
+  const modelReady = aiStyle
+    ? models.some((m) => m.entry.id === aiStyle.id && m.state.kind === 'ready')
+    : false
+  const styleKey = aiStyle ? `${aiStyle.id}|${aiStyle.ref ?? ''}|${modelReady}` : ''
+  useEffect(() => {
+    if (styleKey === styled.current.key) return
+    styled.current.image?.close()
+    styled.current = { key: styleKey, image: null }
+    renderer.current?.setStyled(null)
+    bump((n) => n + 1)
+    if (!aiStyle) return
+    let alive = true
+    void loadStyled(styleTo, aiStyle).then((r) => {
+      if (!r) return
+      if (!alive || styled.current.key !== styleKey) {
+        if ('image' in r) r.image.close()
+        return
+      }
+      if ('image' in r) {
+        styled.current.image = r.image
+        renderer.current?.setStyled(r.image)
+        bump((n) => n + 1)
+      } else if ('missing' in r && r.missing === 'model') setStyleMissing(styleKey)
+      else showNote('This style couldn’t be made for this photo')
+    })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [styleKey, styleTo])
+  useEffect(() => () => styled.current.image?.close(), [])
 
   useLayoutEffect(() => {
     const el = stage.current
@@ -222,7 +309,8 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     }
   })
 
-  const setAdjust = (k: Adjustment, v: number): void => apply({ ...params, [k]: v, preset: null }, k)
+  const setAdjust = (k: Adjustment, v: number): void =>
+    apply({ ...params, [k]: v, preset: null }, k)
   const choosePreset = (id: string): void => {
     apply(withLook(params, PRESETS[id], id))
   }
@@ -234,15 +322,27 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   }
   const rotate = (d: 1 | -1): void => {
     const { perspH, perspV } = turnEdits(params, d)
-    apply({ ...params, rotate90: ((params.rotate90 + d + 4) % 4) as 0 | 1 | 2 | 3, crop: null, perspH, perspV })
+    apply({
+      ...params,
+      rotate90: ((params.rotate90 + d + 4) % 4) as 0 | 1 | 2 | 3,
+      crop: null,
+      perspH,
+      perspV
+    })
   }
   const flip = (axis: 'H' | 'V'): void => {
     const c = params.crop
     const mirrored = c && (axis === 'H' ? { ...c, x: 1 - c.x - c.w } : { ...c, y: 1 - c.y - c.h })
-    const persp = axis === 'H' ? { perspH: params.perspH ? -params.perspH : 0 } : { perspV: params.perspV ? -params.perspV : 0 }
+    const persp =
+      axis === 'H'
+        ? { perspH: params.perspH ? -params.perspH : 0 }
+        : { perspV: params.perspV ? -params.perspV : 0 }
     apply({ ...params, [`flip${axis}`]: !params[`flip${axis}`], crop: mirrored, ...persp })
   }
-  const frameAspect = src ? outputSize(src.width, src.height, { ...params, crop: null }).w / outputSize(src.width, src.height, { ...params, crop: null }).h : 1
+  const frameAspect = src
+    ? outputSize(src.width, src.height, { ...params, crop: null }).w /
+      outputSize(src.width, src.height, { ...params, crop: null }).h
+    : 1
   const cropAspect = crop?.aspect === 'original' ? frameAspect : (crop?.aspect ?? null)
   const startCrop = (): void => {
     setTools({ ...tools, tool: null })
@@ -251,8 +351,20 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const applyCrop = (): void => {
     if (!crop) return
     const r = crop.rect
-    apply({ ...params, crop: r.x <= 0.001 && r.y <= 0.001 && r.w >= 0.999 && r.h >= 0.999 ? null : r })
+    apply({
+      ...params,
+      crop: r.x <= 0.001 && r.y <= 0.001 && r.w >= 0.999 && r.h >= 0.999 ? null : r
+    })
     setCrop(null)
+  }
+
+  /** Crop is on while its tab is open: opening the tab starts cropping, leaving it applies the crop. */
+  const openTab = (t: EditorTab): void => {
+    if (t === tab) return
+    if (tab === 'crop' && crop) applyCrop()
+    setTools({ ...tools, tool: null })
+    if (t === 'crop') startCrop()
+    setTab(t)
   }
 
   const save = async (): Promise<void> => {
@@ -263,11 +375,13 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       if (clip) {
         // the whole picture, with its edits; none left: back to as copied
         const none = JSON.stringify(normalizeEdits(params)) === JSON.stringify(DEFAULT_EDITS)
-        const png = none ? null : (await renderFullRes(`picx://clip/${clip.id}?original=1`, params, null)).bytes
+        const png = none
+          ? null
+          : (await renderFullRes(`picx://clip/${clip.id}?original=1`, params, null)).bytes
         await window.picx.clipSaveEdits(clip.id, none ? null : params, png)
         return close()
       }
-      const jpeg = await renderToJpeg(source.current, params, SAVE_PREVIEW_MAX)
+      const jpeg = await renderToJpeg(source.current, params, SAVE_PREVIEW_MAX, String(item!.id))
       const version = await window.picx.saveEdits(item!.id, params, jpeg)
       close({ id: item!.id, version })
     } catch {
@@ -284,9 +398,13 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       const mod = e.metaKey || e.ctrlKey
       if (e.key === '\\') setBefore(true)
       else if (mod && e.key.toLowerCase() === 'z') e.shiftKey ? redo() : undo()
-      else if (e.key.toLowerCase() === 'c' && !mod) crop ? applyCrop() : startCrop()
-      else if (e.key === 'Enter' && crop) applyCrop()
-      else if (e.key === 'Escape') crop ? setCrop(null) : tools.tool ? setTools({ ...tools, tool: null }) : requestClose()
+      else if (e.key.toLowerCase() === 'c' && !mod) {
+        if (crop) applyCrop()
+        else if (tab !== 'crop') openTab('crop')
+        else startCrop()
+      } else if (e.key === 'Enter' && crop) applyCrop()
+      else if (e.key === 'Escape')
+        crop ? setCrop(null) : tools.tool ? setTools({ ...tools, tool: null }) : requestClose()
       else return
       e.preventDefault()
       e.stopPropagation()
@@ -330,7 +448,12 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         <button onClick={() => setExporting(true)} disabled={!src} hidden={!item}>
           Export…
         </button>
-        <button className="primary" onClick={save} disabled={saving || !src} data-testid="editor-done">
+        <button
+          className="primary"
+          onClick={save}
+          disabled={saving || !src}
+          data-testid="editor-done"
+        >
           {saving ? 'Saving…' : 'Done'}
         </button>
       </div>
@@ -340,8 +463,17 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
             <div className="viewer-msg">{error}</div>
           ) : (
             <div className="canvas-wrap" style={{ width: cssW, height: cssH }}>
-              <canvas key={canvasKey} ref={canvas} style={{ width: cssW, height: cssH }} data-testid="editor-canvas" />
-              <canvas ref={marksCanvas} className="marks-canvas" style={{ width: cssW, height: cssH }} />
+              <canvas
+                key={canvasKey}
+                ref={canvas}
+                style={{ width: cssW, height: cssH }}
+                data-testid="editor-canvas"
+              />
+              <canvas
+                ref={marksCanvas}
+                className="marks-canvas"
+                style={{ width: cssW, height: cssH }}
+              />
               {tools.tool && src && !crop && !before && (
                 <ToolOverlay
                   state={{ ...tools, tool: tools.tool }}
@@ -363,6 +495,22 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                 />
               )}
               {before && <span className="before-tag">Before</span>}
+              {aiStyle && styleMissing === styleKey && (
+                <div className="style-missing" role="status">
+                  {`${models.find((m) => m.entry.id === aiStyle.id)?.entry.name ?? 'This style'} isn’t downloaded`}
+                  {models.some((m) => m.entry.id === aiStyle.id && m.listed) && (
+                    <button
+                      className="primary small"
+                      onClick={() => void window.picx.addModel(aiStyle.id)}
+                      disabled={models.some(
+                        (m) => m.entry.id === aiStyle.id && m.state.kind === 'downloading'
+                      )}
+                    >
+                      Download
+                    </button>
+                  )}
+                </div>
+              )}
               {note && (
                 <div className="viewer-note" role="status">
                   {note}
@@ -377,7 +525,10 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
           )}
         </div>
         <aside className="editor-panel">
-          <Histogram canvas={canvas} version={`${JSON.stringify(shown)}${cssW}x${cssH}${src?.width}`} />
+          <Histogram
+            canvas={canvas}
+            version={`${JSON.stringify(shown)}${cssW}x${cssH}${src?.width}`}
+          />
           <section>
             <div className="presets">
               <button onClick={auto} disabled={!src} title="Fix light and colour automatically">
@@ -403,88 +554,191 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
               </button>
             </div>
           </section>
-          <section>
-            <h4>Presets</h4>
-            <div className="presets">
-              {Object.keys(PRESETS).map((id) => (
-                <button key={id} className={params.preset === id ? 'on' : ''} onClick={() => choosePreset(id)}>
-                  {PRESET_LABELS[id]}
-                </button>
-              ))}
-            </div>
-            <MyPresets look={lookOf(params)} onChoose={(look) => apply(withLook(params, look))} />
-          </section>
-          <section>
-            <h4>Light</h4>
-            {LIGHT.map(([k, label]) => (
-              <Slider key={k} name={k} label={label} value={params[k]} onChange={(v) => setAdjust(k, v)} onCommit={commit} />
-            ))}
-          </section>
-          <section>
-            <h4>Colour</h4>
-            {COLOR.map(([k, label]) => (
-              <Slider key={k} name={k} label={label} value={params[k]} onChange={(v) => setAdjust(k, v)} onCommit={commit} />
-            ))}
-          </section>
-          <section>
-            <h4>Detail</h4>
-            {DETAIL.map(([k, label]) => (
-              <Slider key={k} name={k} label={label} value={params[k]} onChange={(v) => setAdjust(k, v)} onCommit={commit} />
-            ))}
-          </section>
-          <section>
-            <h4>Geometry</h4>
-            <div className="geo-row">
-              <button className={crop ? 'on' : ''} onClick={() => (crop ? applyCrop() : startCrop())} title="Crop (C)">
-                {crop ? 'Apply crop' : 'Crop'}
-              </button>
-              <button onClick={() => rotate(-1)} title="Rotate left">
-                ⟲ Left
-              </button>
-              <button onClick={() => rotate(1)} title="Rotate right">
-                ⟳ Right
-              </button>
-              <button className={params.flipH ? 'on' : ''} onClick={() => flip('H')} title="Flip horizontal">
-                Flip ↔
-              </button>
-              <button className={params.flipV ? 'on' : ''} onClick={() => flip('V')} title="Flip vertical">
-                Flip ↕
-              </button>
-            </div>
-            {crop && (
-              <div className="presets">
-                {ASPECTS.map((a) => (
-                  <button key={a.label} className={crop.aspect === a.value ? 'on' : ''} onClick={() => {
-                      const ar = a.value === 'original' ? frameAspect : a.value
-                      setCrop({ rect: ar ? fitAspect(crop.rect, ar, frameAspect) : crop.rect, aspect: a.value })
-                    }}>
-                    {a.label}
-                  </button>
+          <PanelTabs tab={tab} onTab={openTab} />
+          {tab === 'adjust' && (
+            <>
+              <Section id="presets" title="Presets">
+                <div className="presets">
+                  {Object.keys(PRESETS).map((id) => (
+                    <button
+                      key={id}
+                      className={params.preset === id ? 'on' : ''}
+                      onClick={() => choosePreset(id)}
+                    >
+                      {PRESET_LABELS[id]}
+                    </button>
+                  ))}
+                </div>
+                <MyPresets
+                  look={lookOf(params)}
+                  onChoose={(look) => apply(withLook(params, look))}
+                />
+              </Section>
+              <Section id="light" title="Light">
+                {LIGHT.map(([k, label]) => (
+                  <Slider
+                    key={k}
+                    name={k}
+                    label={label}
+                    value={params[k]}
+                    onChange={(v) => setAdjust(k, v)}
+                    onCommit={commit}
+                  />
                 ))}
-                <button onClick={() => setCrop({ rect: { x: 0, y: 0, w: 1, h: 1 }, aspect: null })}>Reset crop</button>
+              </Section>
+              <Section id="colour" title="Colour">
+                {COLOR.map(([k, label]) => (
+                  <Slider
+                    key={k}
+                    name={k}
+                    label={label}
+                    value={params[k]}
+                    onChange={(v) => setAdjust(k, v)}
+                    onCommit={commit}
+                  />
+                ))}
+              </Section>
+              <Section id="detail" title="Detail">
+                {DETAIL.map(([k, label]) => (
+                  <Slider
+                    key={k}
+                    name={k}
+                    label={label}
+                    value={params[k]}
+                    onChange={(v) => setAdjust(k, v)}
+                    onCommit={commit}
+                  />
+                ))}
+              </Section>
+            </>
+          )}
+          {tab === 'styles' && (
+            <StylesPanel
+              params={params}
+              source={src}
+              target={styleTo}
+              models={models}
+              onChange={apply}
+              onCommit={commit}
+              onMore={() => {
+                if (history.current.dirty)
+                  showNote(
+                    'Save or cancel your edits first; more styles are in Settings › AI models'
+                  )
+                else {
+                  close()
+                  useApp.getState().setView('settings')
+                }
+              }}
+            />
+          )}
+          {tab === 'crop' && (
+            <section>
+              <div className="geo-row">
+                <button
+                  className={crop ? 'on' : ''}
+                  onClick={() => (crop ? applyCrop() : startCrop())}
+                  title="Crop (C)"
+                >
+                  {crop ? 'Apply crop' : 'Crop'}
+                </button>
+                <button onClick={() => rotate(-1)} title="Rotate left">
+                  ⟲ Left
+                </button>
+                <button onClick={() => rotate(1)} title="Rotate right">
+                  ⟳ Right
+                </button>
+                <button
+                  className={params.flipH ? 'on' : ''}
+                  onClick={() => flip('H')}
+                  title="Flip horizontal"
+                >
+                  Flip ↔
+                </button>
+                <button
+                  className={params.flipV ? 'on' : ''}
+                  onClick={() => flip('V')}
+                  title="Flip vertical"
+                >
+                  Flip ↕
+                </button>
               </div>
-            )}
-            <Slider name="straighten" label="Straighten" value={params.straighten} step={0.1} onChange={(v) => apply({ ...params, straighten: v }, 'straighten')} onCommit={commit} />
-            <Slider name="perspV" label="Lean forward / back" value={params.perspV} onChange={(v) => apply({ ...params, perspV: v }, 'perspV')} onCommit={commit} />
-            <Slider name="perspH" label="Turn left / right" value={params.perspH} onChange={(v) => apply({ ...params, perspH: v }, 'perspH')} onCommit={commit} />
-          </section>
-          <ToolPanel
-            state={tools}
-            params={params}
-            onState={(s) => {
-              if (s.tool) setCrop(null)
-              setTools(s)
-            }}
-            onChange={(p) => apply(p)}
-          />
+              {crop && (
+                <div className="presets">
+                  {ASPECTS.map((a) => (
+                    <button
+                      key={a.label}
+                      className={crop.aspect === a.value ? 'on' : ''}
+                      onClick={() => {
+                        const ar = a.value === 'original' ? frameAspect : a.value
+                        setCrop({
+                          rect: ar ? fitAspect(crop.rect, ar, frameAspect) : crop.rect,
+                          aspect: a.value
+                        })
+                      }}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setCrop({ rect: { x: 0, y: 0, w: 1, h: 1 }, aspect: null })}
+                  >
+                    Reset crop
+                  </button>
+                </div>
+              )}
+              <Slider
+                name="straighten"
+                label="Straighten"
+                value={params.straighten}
+                step={0.1}
+                onChange={(v) => apply({ ...params, straighten: v }, 'straighten')}
+                onCommit={commit}
+              />
+              <Slider
+                name="perspV"
+                label="Lean forward / back"
+                value={params.perspV}
+                onChange={(v) => apply({ ...params, perspV: v }, 'perspV')}
+                onCommit={commit}
+              />
+              <Slider
+                name="perspH"
+                label="Turn left / right"
+                value={params.perspH}
+                onChange={(v) => apply({ ...params, perspH: v }, 'perspH')}
+                onCommit={commit}
+              />
+            </section>
+          )}
+          {(tab === 'retouch' || tab === 'markup') && (
+            <ToolPanel
+              part={tab}
+              state={tools}
+              params={params}
+              onState={(s) => {
+                if (s.tool) setCrop(null)
+                setTools(s)
+              }}
+              onChange={(p) => apply(p)}
+            />
+          )}
         </aside>
       </div>
       {confirmClose && (
-        <Confirm title="Discard your changes?" confirmLabel="Discard" danger onCancel={() => setConfirmClose(false)} onConfirm={() => close()}>
+        <Confirm
+          title="Discard your changes?"
+          confirmLabel="Discard"
+          danger
+          onCancel={() => setConfirmClose(false)}
+          onConfirm={() => close()}
+        >
           <p>Your edits to this photo since you opened it will be lost.</p>
         </Confirm>
       )}
-      {exporting && src && item && <ExportDialog item={item} params={params} onClose={() => setExporting(false)} />}
+      {exporting && src && item && (
+        <ExportDialog item={item} params={params} onClose={() => setExporting(false)} />
+      )}
     </div>
   )
 }

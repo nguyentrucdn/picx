@@ -7,7 +7,7 @@ import { basename, dirname, join, parse, sep } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
-import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_CLIP_ITEMS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
+import { EVT_ANALYSIS_STATUS, EVT_GROUPS_CHANGED, EVT_LIBRARY_CHANGED, EVT_PHONE_STATUS, EVT_PHONE_SYNC, EVT_CLIP_ITEMS, EVT_MODELS, EVT_QUICK, EVT_SHOW_MEDIA, EVT_STATUS, EVT_UPDATE_STATUS, EVT_VIDEO_PROGRESS, USER_ERRORS } from '@shared/api'
 import { AnalysisService } from './analysis'
 import { clipboardPicture, copyFiles, copyPicture } from './clipboard'
 import { popupMenu } from './menu'
@@ -23,7 +23,8 @@ import { defaultViewer, openElsewhere } from './defaultViewer'
 import { registerIpc } from './ipc'
 import { LibraryService } from './libraryService'
 import { ProbeTokens, resolveMediaUrl, type ResolvedMedia } from './mediaUrl'
-import { handlePicxProtocol, registerSchemePrivileges } from './protocol'
+import { fullResFile, handlePicxProtocol, registerSchemePrivileges } from './protocol'
+import { setupModels } from './models/setup'
 import { filesFromArgs, findInLibrary, mediaKind, QuickFiles } from './quick'
 import { linkedFiles, trashQuick } from './quickTrash'
 import { shareFile } from './share'
@@ -151,7 +152,6 @@ app.whenReady().then(async () => {
   const quick = new QuickFiles(quickTmp)
   const keeper = new ClipKeeper(join(userData, 'clipboard'))
   keeper.on('changed', () => broadcast(EVT_CLIP_ITEMS))
-  handlePicxProtocol(db, userData, tokens, quick, (id, original) => (original ? keeper.file(id) : keeper.shown(id)))
   service = new LibraryService(db, userData, createVideoProber(tokens, userData))
   service.on('changed', () => broadcast(EVT_LIBRARY_CHANGED))
   service.on('status', (s) => broadcast(EVT_STATUS, s))
@@ -165,6 +165,14 @@ app.whenReady().then(async () => {
     dbPath: join(userData, 'library.db'),
     cacheDir: join(userData, 'cache')
   })
+  const models = setupModels({
+    db,
+    userData,
+    engine,
+    source: async (t) => (t.startsWith('clip-') ? keeper.file(t.slice(5)) : fullResFile(db, userData, tokens, Number(t)))
+  })
+  models.store.on('change', () => broadcast(EVT_MODELS))
+  handlePicxProtocol(db, userData, tokens, quick, (id, original) => (original ? keeper.file(id) : keeper.shown(id)), models.routes)
   analysis = new AnalysisService(db, engine, {
     autoEnabled: () => process.env.PICX_AUTO_ANALYSIS !== '0' && getSettings(db).autoAnalysis
   })
@@ -414,6 +422,7 @@ app.whenReady().then(async () => {
           library.changed()
         }
       },
+      ...models.handlers,
       openLibrary: () => openLibrary?.(),
       defaultViewer: (set) => defaultViewer(helperPath, set)
     },

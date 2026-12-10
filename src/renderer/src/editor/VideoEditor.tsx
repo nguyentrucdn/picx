@@ -1,7 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_EDITS, isIdentity, outputSize, type CropRect, type EditParams } from '@shared/edits'
+import {
+  DEFAULT_EDITS,
+  isIdentity,
+  outputSize,
+  type CropRect,
+  type EditParams
+} from '@shared/edits'
 import type { MediaItem } from '@shared/types'
-import { addClip, clipAt, fadeAt, finishedSize, isChanged, newProject, partAt, removePart, splitAt, toFinished, total, trimTo, videoLook, type VideoClip, type VideoProject, type VideoText } from '@shared/videoEdits'
+import {
+  addClip,
+  clipAt,
+  fadeAt,
+  finishedSize,
+  isChanged,
+  newProject,
+  partAt,
+  removePart,
+  splitAt,
+  toFinished,
+  total,
+  trimTo,
+  videoLook,
+  type VideoClip,
+  type VideoProject,
+  type VideoText
+} from '@shared/videoEdits'
 import { Confirm } from '../components/Confirm'
 import { FILE_MANAGER } from '../lib/fileManager'
 import { errorText, useApp } from '../store'
@@ -82,10 +105,19 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
 
   const clip = project ? project.clips[clipAt(project, now).clip] : null
   // while cropping, the whole picture
-  const shown: EditParams = clip ? (crop ? { ...clip.edits, crop: null } : clip.edits) : DEFAULT_EDITS
+  const shown: EditParams = clip
+    ? crop
+      ? { ...clip.edits, crop: null }
+      : clip.edits
+    : DEFAULT_EDITS
   const plain = isIdentity(shown)
   const [noGl, setNoGl] = useState(false)
-  const size = project && clip ? (crop ? (({ w, h }) => ({ width: w, height: h }))(outputSize(clip.width, clip.height, shown)) : finishedSize(project)) : null
+  const size =
+    project && clip
+      ? crop
+        ? (({ w, h }) => ({ width: w, height: h }))(outputSize(clip.width, clip.height, shown))
+        : finishedSize(project)
+      : null
 
   const again = useRef<ReturnType<typeof setTimeout>>(undefined)
   const latestDraw = useRef<() => void>(() => undefined)
@@ -106,7 +138,10 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
       const r = renderer.current
       const o = outputSize(clip.width, clip.height, shown)
       const box = frame.current!.getBoundingClientRect()
-      const k = Math.min(1, (Math.min(box.width / o.w, box.height / o.h) || 1) * window.devicePixelRatio)
+      const k = Math.min(
+        1,
+        (Math.min(box.width / o.w, box.height / o.h) || 1) * window.devicePixelRatio
+      )
       r.setFrame(v, v.videoWidth, v.videoHeight)
       r.render(shown, Math.max(1, Math.round(o.w * k)), Math.max(1, Math.round(o.h * k)))
     } catch {
@@ -179,24 +214,30 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
     const onKey = (e: KeyboardEvent): void => {
       if (document.querySelector('dialog[open]')) return
       const t = e.target
-      const typing = t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.type !== 'range')
+      const typing =
+        t instanceof HTMLTextAreaElement ||
+        t instanceof HTMLSelectElement ||
+        (t instanceof HTMLInputElement && t.type !== 'range')
       const k = e.key.toLowerCase()
       if (typing && k !== 'escape') return e.stopPropagation()
-      if (typing) return (t as HTMLElement).blur(), e.stopPropagation()
+      if (typing) return ((t as HTMLElement).blur(), e.stopPropagation())
       if (!project) {
         if (k === 'escape') leave()
         return
       }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && (k === 'z' || k === 'y')) step(k === 'y' || e.shiftKey ? 'redo' : 'undo')
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (k === 'z' || k === 'y'))
+        step(k === 'y' || e.shiftKey ? 'redo' : 'undo')
       else if (e.metaKey || e.ctrlKey || e.altKey) return
-      else if (t instanceof HTMLInputElement && k.startsWith('arrow')) return e.stopPropagation() // a slider's own
+      else if (t instanceof HTMLInputElement && k.startsWith('arrow'))
+        return e.stopPropagation() // a slider's own
       else if (k === 'escape') leave()
       else if (k === ' ') toggle()
       else if (k === 'i' || k === 'o') {
         const p = trimTo(project, k === 'i' ? 'start' : 'end', at())
         change(p)
       } else if (k === 's') change(splitAt(project, at()))
-      else if (k === 'delete' || k === 'backspace') change(removePart(project, partAt(project, at())))
+      else if (k === 'delete' || k === 'backspace')
+        change(removePart(project, partAt(project, at())))
       else if (k === 'arrowleft') seek(Math.max(0, at() - 100))
       else if (k === 'arrowright') seek(Math.min(total(project), at() + 100))
       else if (k === ',') seek(Math.max(0, at() - 1000 / 30))
@@ -219,7 +260,10 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
       const p = history.current!.current
       const x = Math.min(1, Math.max(0, t.x + (ev.clientX - from.x) / box.width))
       const y = Math.min(1, Math.max(0, t.y + (ev.clientY - from.y) / box.height))
-      change({ ...p, texts: p.texts.map((q) => (q.key === t.key ? { ...q, x, y } : q)) }, `move-${t.key}`)
+      change(
+        { ...p, texts: p.texts.map((q) => (q.key === t.key ? { ...q, x, y } : q)) },
+        `move-${t.key}`
+      )
     }
     const up = (): void => {
       window.removeEventListener('pointermove', move)
@@ -238,22 +282,42 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
         <button className="ghost" onClick={leave} disabled={saving != null}>
           {saved ? 'Close' : 'Cancel'}
         </button>
-        <span className="name">{project && project.clips.length > 1 ? `${project.clips.length} videos` : item.name}</span>
+        <span className="name">
+          {project && project.clips.length > 1 ? `${project.clips.length} videos` : item.name}
+        </span>
         <div className="spacer" />
-        <button className="ghost" aria-label="Undo" title="Undo" disabled={!history.current?.canUndo} onClick={() => step('undo')}>
+        <button
+          className="ghost"
+          aria-label="Undo"
+          title="Undo"
+          disabled={!history.current?.canUndo}
+          onClick={() => step('undo')}
+        >
           ↶
         </button>
-        <button className="ghost" aria-label="Redo" title="Redo" disabled={!history.current?.canRedo} onClick={() => step('redo')}>
+        <button
+          className="ghost"
+          aria-label="Redo"
+          title="Redo"
+          disabled={!history.current?.canRedo}
+          onClick={() => step('redo')}
+        >
           ↷
         </button>
-        <button className="primary" disabled={!changed || saving != null || !!saved || adding} onClick={() => void save()} data-testid="save-video">
+        <button
+          className="primary"
+          disabled={!changed || saving != null || !!saved || adding}
+          onClick={() => void save()}
+          data-testid="save-video"
+        >
           Save as new video
         </button>
       </div>
       {error && <div className="viewer-error">{error}</div>}
       {saved && (
         <div className="video-saved" role="status">
-          Saved {saved.split(/[\\/]/).pop()}. {project && project.clips.length > 1 ? 'The originals are' : 'The original is'} unchanged.{' '}
+          Saved {saved.split(/[\\/]/).pop()}.{' '}
+          {project && project.clips.length > 1 ? 'The originals are' : 'The original is'} unchanged.{' '}
           <button className="ghost" onClick={() => void window.picx.revealExport(saved)}>
             Show in {FILE_MANAGER}
           </button>
@@ -262,7 +326,12 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
       <div className="editor-body">
         <div className="stage" onClick={crop ? undefined : toggle}>
           {project && clip && (
-            <div className="video-frame" ref={frame} style={{ aspectRatio: String(ar), width: `min(100cqw, ${100 * ar}cqh)` }} data-testid="video-frame">
+            <div
+              className="video-frame"
+              ref={frame}
+              style={{ aspectRatio: String(ar), width: `min(100cqw, ${100 * ar}cqh)` }}
+              data-testid="video-frame"
+            >
               {project.clips.map((c) => (
                 <video
                   key={c.key}
@@ -277,33 +346,103 @@ export function VideoEditor(props: { item: MediaItem; joining: MediaItem[] }): R
                   onCanPlay={draw}
                   onTimeUpdate={player.tick}
                   onEnded={player.tick}
-                  onError={() => setError('This video can’t be played here, so it can’t be edited.')}
+                  onError={() =>
+                    setError('This video can’t be played here, so it can’t be edited.')
+                  }
                 />
               ))}
-              <canvas ref={canvas} className={plain || noGl ? 'hidden' : ''} data-testid="video-canvas" />
-              {!crop && project.texts.map((t) => now >= t.start && now < t.end && (
-                <div key={t.key} className="video-text" style={{ left: `${t.x * 100}%`, top: `${t.y * 100}%`, fontSize: `${t.size * 100}cqh`, color: t.color }} onPointerDown={dragText(t)} onClick={(e) => e.stopPropagation()} data-testid="video-text">
-                  {t.text}
+              <canvas
+                ref={canvas}
+                className={plain || noGl ? 'hidden' : ''}
+                data-testid="video-canvas"
+              />
+              {!crop &&
+                project.texts.map(
+                  (t) =>
+                    now >= t.start &&
+                    now < t.end && (
+                      <div
+                        key={t.key}
+                        className="video-text"
+                        style={{
+                          left: `${t.x * 100}%`,
+                          top: `${t.y * 100}%`,
+                          fontSize: `${t.size * 100}cqh`,
+                          color: t.color
+                        }}
+                        onPointerDown={dragText(t)}
+                        onClick={(e) => e.stopPropagation()}
+                        data-testid="video-text"
+                      >
+                        {t.text}
+                      </div>
+                    )
+                )}
+              {noGl && !plain && (
+                <div className="viewer-note">
+                  This computer’s graphics can’t preview these changes.
                 </div>
-              ))}
-              {noGl && !plain && <div className="viewer-note">This computer’s graphics can’t preview these changes.</div>}
+              )}
               {dark > 0 && !crop && <div className="video-fade" style={{ opacity: dark }} />}
-              {crop && <CropOverlay rect={crop.rect} aspect={crop.aspect} frameAspect={ar} onChange={(rect) => setCrop({ ...crop, rect })} />}
+              {crop && (
+                <CropOverlay
+                  rect={crop.rect}
+                  aspect={crop.aspect}
+                  frameAspect={ar}
+                  onChange={(rect) => setCrop({ ...crop, rect })}
+                />
+              )}
             </div>
           )}
         </div>
-        {project && clip && <VideoPanel project={project} clip={clip} crop={crop} onCrop={setCrop} onChange={change} onCommit={commit} at={panelAt} onAuto={onAuto} onAddVideo={onAddVideo} onAddMusic={onAddMusic} />}
+        {project && clip && (
+          <VideoPanel
+            project={project}
+            clip={clip}
+            crop={crop}
+            onCrop={setCrop}
+            onChange={change}
+            onCommit={commit}
+            at={panelAt}
+            onAuto={onAuto}
+            onAddVideo={onAddVideo}
+            onAddMusic={onAddMusic}
+          />
+        )}
       </div>
-      {project?.music && <audio ref={player.music} src={`picx://probe/${project.music.token}`} loop preload="auto" />}
-      {project && <VideoTimeline project={project} now={now} playing={player.playing} onSeek={seek} onToggle={toggle} onChange={change} onCommit={commit} />}
+      {project?.music && (
+        <audio ref={player.music} src={`picx://probe/${project.music.token}`} loop preload="auto" />
+      )}
+      {project && (
+        <VideoTimeline
+          project={project}
+          now={now}
+          playing={player.playing}
+          onSeek={seek}
+          onToggle={toggle}
+          onChange={change}
+          onCommit={commit}
+        />
+      )}
       {picking && <VideoPicker onPick={(m) => void pick(m)} onClose={() => setPicking(false)} />}
       {saving != null && (
-        <Confirm title="Saving the video…" confirmLabel="Stop" onConfirm={() => void window.picx.cancelVideo()} onCancel={() => void window.picx.cancelVideo()}>
+        <Confirm
+          title="Saving the video…"
+          confirmLabel="Stop"
+          onConfirm={() => void window.picx.cancelVideo()}
+          onCancel={() => void window.picx.cancelVideo()}
+        >
           <progress max={1} value={saving} />
         </Confirm>
       )}
       {discard && (
-        <Confirm title="Discard your changes?" confirmLabel="Discard" danger onCancel={() => setDiscard(false)} onConfirm={close}>
+        <Confirm
+          title="Discard your changes?"
+          confirmLabel="Discard"
+          danger
+          onCancel={() => setDiscard(false)}
+          onConfirm={close}
+        >
           <p>The new video hasn’t been saved.</p>
         </Confirm>
       )}

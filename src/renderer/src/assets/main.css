@@ -235,6 +235,16 @@ button.primary.danger-bg:hover { background: var(--danger); }
 .setting { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; font-size: 13px; cursor: pointer; }
 .setting input { margin-top: 2px; accent-color: var(--accent); }
 .setting small { display: block; color: var(--text-3); font-size: 12px; margin-top: 3px; }
+.settings .model-group h3 { font-size: 12px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; margin: 14px 0 6px; }
+.settings .model-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+.settings .model-row img, .settings .model-sample-none { width: 56px; height: 42px; object-fit: cover; border-radius: 4px; background: #1f2024; flex: none; }
+.settings .model-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings .model-text small { color: var(--text-2); font-size: 12px; }
+.settings .model-text a { color: inherit; }
+.settings .model-name { font-size: 13px; }
+.settings .model-progress { display: flex; align-items: center; gap: 8px; }
+.settings .model-progress progress { width: 160px; }
+.settings .model-error { color: #ff8a80 !important; }
 .settings .row-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .update-banner { position: fixed; right: 16px; bottom: 40px; z-index: 50; display: flex; gap: 10px; align-items: center; background: var(--bg-2); border: 1px solid #2a2b30; border-radius: 8px; padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
 .group-list .more { margin: 8px; }
@@ -457,3 +467,22 @@ label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13
 .clip-big { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.85); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
 .clip-big img { max-width: 92vw; max-height: 92vh; object-fit: contain; }
 .clip-offer { display: flex; align-items: center; gap: 10px; margin: 12px 16px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); font-size: 13px; }
+
+/* Photo editor: tabs over the panel, and sections that open and close */
+.editor-tabs { display: flex; gap: 2px; margin: 4px 0 8px; border-bottom: 1px solid var(--line); }
+.editor-tabs button { flex: 1; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 2px; color: var(--text-2); font-size: 12px; }
+.editor-tabs button:hover { color: var(--text); background: none; }
+.editor-tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.panel-section { border-bottom: 1px solid var(--line); padding: 4px 0 8px; }
+.panel-section > summary { cursor: pointer; list-style: none; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 6px 0; user-select: none; }
+.panel-section > summary::-webkit-details-marker { display: none; }
+.panel-section > summary::before { content: '▸'; display: inline-block; width: 14px; transition: transform 0.12s; }
+.panel-section[open] > summary::before { transform: rotate(90deg); }
+
+.style-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 10px; }
+.style-tile { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 3px; background: none; border: 2px solid transparent; border-radius: 6px; }
+.style-tile.on { border-color: var(--accent); }
+.style-tile img, .style-tile-wait { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; background: var(--bg-3); display: flex; align-items: center; justify-content: center; color: var(--text-2); }
+.style-tile-name { font-size: 11px; color: var(--text-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.style-tile.on .style-tile-name { color: var(--text); }
+.style-missing { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; background: rgba(20, 21, 24, 0.92); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px; font-size: 13px; }

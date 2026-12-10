@@ -37,6 +37,13 @@ export interface Mark {
   color: string
 }
 
+/** A built-in effect or an AI style, blended with the photo by strength (0–100). `ref`: the picture whose look "your own style" copies. */
+export interface StyleEdit {
+  id: string
+  strength: number
+  ref?: string
+}
+
 export interface EditParams {
   exposure: number
   contrast: number
@@ -65,6 +72,7 @@ export interface EditParams {
   eyes: Eye[]
   strokes: Stroke[]
   marks: Mark[]
+  style: StyleEdit | null
 }
 
 export const DEFAULT_EDITS: EditParams = {
@@ -93,7 +101,8 @@ export const DEFAULT_EDITS: EditParams = {
   spots: [],
   eyes: [],
   strokes: [],
-  marks: []
+  marks: [],
+  style: null
 }
 
 export const RANGES = {
@@ -121,16 +130,19 @@ export type Adjustment = keyof typeof RANGES
 /** Light, colour and detail: what Auto, presets and pasted edits change. Never the crop, rotation, straightening or retouching. */
 type Geometry = 'straighten' | 'perspV' | 'perspH'
 export const LOOK = (Object.keys(RANGES) as Adjustment[]).filter((k) => !['straighten', 'perspV', 'perspH'].includes(k)) as Exclude<Adjustment, Geometry>[]
-export type Look = Record<(typeof LOOK)[number], number>
+/** Light, colour and detail; and the style, when the look was taken from a photo that had one. */
+export type Look = Record<(typeof LOOK)[number], number> & { style?: StyleEdit | null }
 
-export const lookOf = (p: EditParams): Look => Object.fromEntries(LOOK.map((k) => [k, p[k]])) as Look
-/** These edits with another look; everything the look doesn't mention is reset. */
+export const lookOf = (p: EditParams): Look => ({ ...(Object.fromEntries(LOOK.map((k) => [k, p[k]])) as Record<(typeof LOOK)[number], number>), ...(p.style ? { style: { ...p.style } } : {}) })
+/** These edits with another look; every adjustment the look doesn't mention is reset. A look without a style keeps the photo's. */
 export const withLook = (p: EditParams, look: Partial<Look>, preset: string | null = null): EditParams => ({
   ...p,
-  ...(Object.fromEntries(LOOK.map((k) => [k, look[k] ?? 0])) as Look),
+  ...(Object.fromEntries(LOOK.map((k) => [k, look[k] ?? 0])) as Record<(typeof LOOK)[number], number>),
+  ...(look.style ? { style: { ...look.style } } : {}),
   preset
 })
-export const sameLook = (a: Partial<Look>, b: Partial<Look>): boolean => LOOK.every((k) => (a[k] ?? 0) === (b[k] ?? 0))
+const sameStyle = (a?: StyleEdit | null, b?: StyleEdit | null): boolean => (a?.id ?? null) === (b?.id ?? null) && (a?.strength ?? 0) === (b?.strength ?? 0) && (a?.ref ?? null) === (b?.ref ?? null)
+export const sameLook = (a: Partial<Look>, b: Partial<Look>): boolean => LOOK.every((k) => (a[k] ?? 0) === (b[k] ?? 0)) && sameStyle(a.style, b.style)
 
 export const PRESETS: Record<string, Partial<EditParams>> = {
   vivid: { contrast: 20, vibrance: 35, saturation: 10 },
@@ -203,7 +215,17 @@ export function normalizeEdits(x: unknown): EditParams {
     return { type, x1: unit(m.x1), y1: unit(m.y1), x2: unit(m.x2), y2: unit(m.y2), text, color }
   })
   p.preset = typeof o.preset === 'string' && o.preset in PRESETS ? o.preset : null
+  p.style = normalizeStyle(o.style)
   return p
+}
+
+/** Unknown ids are kept (a model deleted, or from a newer picx), so downloading it again brings the photo back as it was. */
+export function normalizeStyle(x: unknown): StyleEdit | null {
+  if (!x || typeof x !== 'object') return null
+  const s = x as Record<string, unknown>
+  if (typeof s.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(s.id)) return null
+  const strength = typeof s.strength === 'number' && Number.isFinite(s.strength) ? Math.round(clamp(s.strength, 0, 100)) : 100
+  return { id: s.id, strength, ...(typeof s.ref === 'string' && /^[0-9a-f]{16}$/.test(s.ref) ? { ref: s.ref } : {}) }
 }
 
 const fullCrop = (c: CropRect | null): boolean => !c || (c.x <= 0 && c.y <= 0 && c.w >= 1 && c.h >= 1)
@@ -218,7 +240,8 @@ export function isIdentity(p: EditParams): boolean {
     !p.spots.length &&
     !p.eyes.length &&
     !p.strokes.length &&
-    !p.marks.length
+    !p.marks.length &&
+    !p.style
   )
 }
 

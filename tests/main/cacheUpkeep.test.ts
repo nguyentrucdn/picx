@@ -52,6 +52,26 @@ describe('cache upkeep', () => {
     for (const p of gone) expect(existsSync(p), p).toBe(false)
   })
 
+  test('cacheUpkeep trims styled pictures: keeps the style a saved edit uses, removes the rest', async () => {
+    const ud = await tmpDir()
+    const db = memDb()
+    const { folder } = addFolder(db, '/lib')
+    const id = insert(db, folder.id, { contentHash: 'aa000001' })
+    saveEdits(db, id, { ...DEFAULT_EDITS, style: { id: 'anime-hayao', strength: 80 } })
+    const styled = join(ud, 'cache', 'styled')
+    const keep = await put(join(styled, `${id}-100-5-anime-hayao.png`))
+    const gone = [
+      await put(join(styled, `${id}-100-5-paint-candy.png`), 100), // a preview tile never chosen
+      await put(join(styled, `999-100-5-anime-hayao.png`), 100), // a photo no longer in the library
+      await put(join(styled, 'clip-0123456789abcdef-100-5-anime-hayao.png'), 100) // made again when needed
+    ]
+    const old = new Date(Date.now() - 3 * 3600_000)
+    for (const p of [keep, ...gone]) await utimes(p, old, old)
+    expect(await cleanCache(db, ud)).toEqual({ removed: 3, freedBytes: 300 })
+    expect(existsSync(keep)).toBe(true)
+    for (const p of gone) expect(existsSync(p), p).toBe(false)
+  })
+
   test('files written while the cleanup runs (a photo being imported or an edit being saved) are kept', async () => {
     const ud = await tmpDir()
     const db = memDb()

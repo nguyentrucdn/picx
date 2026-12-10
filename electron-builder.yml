@@ -25,6 +25,10 @@ extraResources:
     filter: ['*.onnx', 'clip_tokenizer.json', 'NOTICE.md']
   - from: resources/icon.png
     to: icon.png
+  # The catalog of downloadable AI models and their samples; the models themselves are downloaded when chosen.
+  - from: models
+    to: models
+    filter: ['catalog.json', 'samples/*.jpg']
 win:
   executableName: picx
   target:

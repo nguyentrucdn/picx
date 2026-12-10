@@ -23,10 +23,22 @@ export function fitAspect(r: CropRect, aspect: number, frameAspect: number): Cro
  * opposite the handle stays fixed, the result keeps the aspect, stays inside the frame and is never
  * smaller than MIN_CROP on either side.
  */
-export function dragCrop(h: Handle, r: CropRect, dx: number, dy: number, aspect: number | null, frameAspect: number): CropRect {
+export function dragCrop(
+  h: Handle,
+  r: CropRect,
+  dx: number,
+  dy: number,
+  aspect: number | null,
+  frameAspect: number
+): CropRect {
   let { x, y, w, h: ht } = r
   if (h === 'move') {
-    return { x: Math.min(1 - w, Math.max(0, x + dx)), y: Math.min(1 - ht, Math.max(0, y + dy)), w, h: ht }
+    return {
+      x: Math.min(1 - w, Math.max(0, x + dx)),
+      y: Math.min(1 - ht, Math.max(0, y + dy)),
+      w,
+      h: ht
+    }
   }
   const right = x + w
   const bottom = y + ht

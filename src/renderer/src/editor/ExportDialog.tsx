@@ -11,7 +11,11 @@ const SIZES: { label: string; value: number | null }[] = [
 ]
 const DEFAULT_QUALITY: Record<ExportFormat, number> = { jpeg: 92, png: 100, webp: 90 }
 
-export function ExportDialog(props: { item: MediaItem; params: EditParams; onClose(): void }): React.JSX.Element {
+export function ExportDialog(props: {
+  item: MediaItem
+  params: EditParams
+  onClose(): void
+}): React.JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
   const [format, setFormat] = useState<ExportFormat>('jpeg')
   const [size, setSize] = useState<number | null>(null)
@@ -33,7 +37,9 @@ export function ExportDialog(props: { item: MediaItem; params: EditParams; onClo
       const out = await window.picx.exportImage(props.item.id, r.bytes, { format, quality, dir })
       setDone({
         path: out.path,
-        note: r.downscaled ? `Exported at ${r.limit} px — the largest size this computer’s graphics can process.` : null
+        note: r.downscaled
+          ? `Exported at ${r.limit} px — the largest size this computer’s graphics can process.`
+          : null
       })
     } catch (err) {
       setError(errorText(err))
@@ -43,12 +49,21 @@ export function ExportDialog(props: { item: MediaItem; params: EditParams; onClo
   }
 
   return (
-    <dialog ref={ref} className="confirm export-dialog" onCancel={(e) => (busy ? e.preventDefault() : props.onClose())} data-testid="export-dialog">
+    <dialog
+      ref={ref}
+      className="confirm export-dialog"
+      onCancel={(e) => (busy ? e.preventDefault() : props.onClose())}
+      data-testid="export-dialog"
+    >
       <h3 style={{ margin: 0 }}>Export photo</h3>
       {done ? (
         <>
           <p data-testid="export-done">Saved as {done.path.split(/[\\/]/).pop()}</p>
-          {done.note && <p className="note" data-testid="export-note">{done.note}</p>}
+          {done.note && (
+            <p className="note" data-testid="export-note">
+              {done.note}
+            </p>
+          )}
           <div className="actions">
             <button onClick={() => window.picx.revealExport(done.path)}>Show in folder</button>
             <button className="primary" onClick={props.onClose}>
@@ -76,7 +91,11 @@ export function ExportDialog(props: { item: MediaItem; params: EditParams; onClo
           </label>
           <label className="field">
             Size
-            <select data-testid="export-size" value={size ?? ''} onChange={(e) => setSize(e.target.value ? Number(e.target.value) : null)}>
+            <select
+              data-testid="export-size"
+              value={size ?? ''}
+              onChange={(e) => setSize(e.target.value ? Number(e.target.value) : null)}
+            >
               {SIZES.map((s) => (
                 <option key={s.label} value={s.value ?? ''}>
                   {s.label}
@@ -87,7 +106,13 @@ export function ExportDialog(props: { item: MediaItem; params: EditParams; onClo
           {format !== 'png' && (
             <label className="field">
               Quality {quality}
-              <input type="range" min={50} max={100} value={quality} onChange={(e) => setQuality(Number(e.target.value))} />
+              <input
+                type="range"
+                min={50}
+                max={100}
+                value={quality}
+                onChange={(e) => setQuality(Number(e.target.value))}
+              />
             </label>
           )}
           <div className="field">
@@ -104,7 +129,11 @@ export function ExportDialog(props: { item: MediaItem; params: EditParams; onClo
               Choose…
             </button>
           </div>
-          {error && <div className="error" data-testid="export-error">{error}</div>}
+          {error && (
+            <div className="error" data-testid="export-error">
+              {error}
+            </div>
+          )}
           <div className="actions">
             <button onClick={props.onClose} disabled={busy}>
               Cancel

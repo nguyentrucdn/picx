@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AppSettings } from '@shared/types'
 import { Confirm } from './Confirm'
 import { DefaultViewerSettings } from './DefaultViewerSettings'
+import { ModelsSettings } from './ModelsSettings'
 import { UpdateActions, updateText, useUpdateStatus } from './UpdateBanner'
 
 function size(n: number): string {
@@ -76,6 +77,7 @@ export function SettingsView(): React.JSX.Element {
               testId="set-find-people"
             />
           </section>
+          <ModelsSettings />
           <DefaultViewerSettings />
           <section>
             <h2>Privacy</h2>
@@ -93,7 +95,7 @@ export function SettingsView(): React.JSX.Element {
             <h2>Updates</h2>
             <Toggle
               label="Check for updates automatically"
-              hint="The only time picx connects to the internet."
+              hint="picx connects to the internet only for this, and for the list of AI models and the ones you download."
               checked={s.checkUpdates}
               onChange={(v) => update({ checkUpdates: v })}
               testId="set-check-updates"

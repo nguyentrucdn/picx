@@ -11,7 +11,8 @@ export function healPatch(patch: Pixels, from: Pixels, n: number): void {
   const diff = [0, 0, 0]
   let ring = 0
   const each = (fn: (i: number, d: number) => void): void => {
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) fn((y * n + x) * 4, Math.hypot(x + 0.5 - r, y + 0.5 - r))
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) fn((y * n + x) * 4, Math.hypot(x + 0.5 - r, y + 0.5 - r))
   }
   each((i, d) => {
     if (!inRing(d, r)) return
@@ -21,7 +22,8 @@ export function healPatch(patch: Pixels, from: Pixels, n: number): void {
   each((i, d) => {
     if (d >= r) return
     const a = d < r * 0.7 ? 1 : (r - d) / (r * 0.3)
-    for (let c = 0; c < 3; c++) patch[i + c] += (from[i + c] + (ring ? diff[c] / ring : 0) - patch[i + c]) * a
+    for (let c = 0; c < 3; c++)
+      patch[i + c] += (from[i + c] + (ring ? diff[c] / ring : 0) - patch[i + c]) * a
   })
 }
 
@@ -41,7 +43,12 @@ export function fixEye(patch: Pixels, n: number): void {
 }
 
 /** Where to copy from to hide a spot: nearby, matching its surroundings and plain. All in 0–1 of the picture. */
-export function pickSource(px: Pixels, w: number, h: number, spot: { x: number; y: number; r: number }): { sx: number; sy: number } {
+export function pickSource(
+  px: Pixels,
+  w: number,
+  h: number,
+  spot: { x: number; y: number; r: number }
+): { sx: number; sy: number } {
   const R = Math.max(2, spot.r * Math.max(w, h))
   const at = { x: spot.x * w, y: spot.y * h }
   const stats = (cx: number, cy: number, ring: boolean): { mean: number[]; spread: number } => {
@@ -60,7 +67,10 @@ export function pickSource(px: Pixels, w: number, h: number, spot: { x: number; 
         k++
       }
     const mean = sum.map((v) => v / Math.max(1, k))
-    return { mean, spread: Math.sqrt(Math.max(0, sq / Math.max(1, k) - mean.reduce((s, v) => s + v * v, 0))) }
+    return {
+      mean,
+      spread: Math.sqrt(Math.max(0, sq / Math.max(1, k) - mean.reduce((s, v) => s + v * v, 0)))
+    }
   }
   const around = stats(at.x, at.y, true)
   let best = { sx: spot.x, sy: spot.y }
@@ -83,11 +93,21 @@ export function pickSource(px: Pixels, w: number, h: number, spot: { x: number; 
 type Ctx = OffscreenCanvasRenderingContext2D
 
 /** The photo with its spots and red eyes fixed. */
-export function retouched(src: CanvasImageSource, w: number, h: number, spots: Spot[], eyes: Eye[]): OffscreenCanvas {
+export function retouched(
+  src: CanvasImageSource,
+  w: number,
+  h: number,
+  spots: Spot[],
+  eyes: Eye[]
+): OffscreenCanvas {
   const out = new OffscreenCanvas(w, h)
   const ctx = out.getContext('2d', { willReadFrequently: true })! as Ctx
   ctx.drawImage(src, 0, 0)
-  const patch = (x: number, y: number, r: number): { px: ImageData; left: number; top: number; n: number } => {
+  const patch = (
+    x: number,
+    y: number,
+    r: number
+  ): { px: ImageData; left: number; top: number; n: number } => {
     const n = Math.max(2, Math.round(r * 2 * Math.max(w, h)))
     const left = Math.round(x * w - n / 2)
     const top = Math.round(y * h - n / 2)

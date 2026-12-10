@@ -11,7 +11,11 @@ export function Slider(props: {
   const [min, max] = RANGES[props.name]
   const step = props.step ?? (props.name === 'exposure' ? 0.05 : 1)
   const shown =
-    props.name === 'exposure' ? props.value.toFixed(2) : props.name === 'straighten' ? props.value.toFixed(1) : String(Math.round(props.value))
+    props.name === 'exposure'
+      ? props.value.toFixed(2)
+      : props.name === 'straighten'
+        ? props.value.toFixed(1)
+        : String(Math.round(props.value))
   return (
     <label className="slider" data-testid={`slider-${props.name}`}>
       <span
@@ -24,7 +28,9 @@ export function Slider(props: {
       >
         {props.label}
       </span>
-      <span className="slider-value">{props.value > 0 && props.name !== 'exposure' ? `+${shown}` : shown}</span>
+      <span className="slider-value">
+        {props.value > 0 && props.name !== 'exposure' ? `+${shown}` : shown}
+      </span>
       <input
         type="range"
         min={min}

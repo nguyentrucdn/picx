@@ -2,11 +2,31 @@ import { geometryMatrix, type EditParams } from '@shared/edits'
 import { brushMask } from './marks'
 import { retouched } from './retouch'
 import { FRAGMENT, VERTEX } from './shaders'
+import { EFFECTS, STYLE_FRAGMENT } from './styleShader'
 
 type Canvas = HTMLCanvasElement | OffscreenCanvas
 
-const UNIFORMS = ['u_src', 'u_geom', 'u_exposure', 'u_contrast', 'u_highlights', 'u_shadows', 'u_temp', 'u_tint', 'u_vibrance', 'u_saturation',
-  'u_whites', 'u_blacks', 'u_clarity', 'u_sharpness', 'u_noise', 'u_vignette', 'u_low', 'u_step', 'u_mask'] as const
+const UNIFORMS = [
+  'u_src',
+  'u_geom',
+  'u_exposure',
+  'u_contrast',
+  'u_highlights',
+  'u_shadows',
+  'u_temp',
+  'u_tint',
+  'u_vibrance',
+  'u_saturation',
+  'u_whites',
+  'u_blacks',
+  'u_clarity',
+  'u_sharpness',
+  'u_noise',
+  'u_vignette',
+  'u_low',
+  'u_step',
+  'u_mask'
+] as const
 
 /** Detail effects work on a photo as if its long side were this, so previews and exports look alike. */
 const DETAIL_SIDE = 2400
@@ -14,6 +34,7 @@ const DETAIL_SIDE = 2400
 const LOW_SIDE = 256
 
 const NONE = '[]'
+const STYLE_UNIFORMS = ['u_src', 'u_styled', 'u_effect', 'u_strength', 'u_px'] as const
 
 /** One WebGL2 pipeline for both the live preview and the full-resolution export. */
 export class EditRenderer {
@@ -27,6 +48,15 @@ export class EditRenderer {
   private maskKey = NONE
   private loc = {} as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
   private source: TexImageSource | null = null
+  /** The style pass: its program, the photo in its style, and what that was made from. */
+  private styleProgram!: WebGLProgram
+  private styleLoc = {} as Record<(typeof STYLE_UNIFORMS)[number], WebGLUniformLocation | null>
+  private styledSource: TexImageSource | null = null
+  private styledTex: WebGLTexture | null = null
+  private styledVersion = 0
+  private passTex: WebGLTexture | null = null
+  private passFbo: WebGLFramebuffer | null = null
+  private passKey = ''
   private srcW = 0
   private srcH = 0
   private lostCb: (() => void) | null = null
@@ -34,7 +64,11 @@ export class EditRenderer {
   lost = false
 
   constructor(private canvas: Canvas) {
-    const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false })
+    const gl = canvas.getContext('webgl2', {
+      preserveDrawingBuffer: true,
+      premultipliedAlpha: false,
+      antialias: false
+    })
     if (!gl) throw new Error('WebGL2 is not available')
     this.gl = gl as WebGL2RenderingContext
     canvas.addEventListener('webglcontextlost', ((e: Event) => {
@@ -69,16 +103,26 @@ export class EditRenderer {
       const s = gl.createShader(type)!
       gl.shaderSource(s, src)
       gl.compileShader(s)
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader error')
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+        throw new Error(gl.getShaderInfoLog(s) ?? 'shader error')
       return s
     }
-    const p = gl.createProgram()!
-    gl.attachShader(p, compile(gl.VERTEX_SHADER, VERTEX))
-    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, FRAGMENT))
-    gl.linkProgram(p)
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'link error')
-    this.program = p
-    for (const u of UNIFORMS) this.loc[u] = gl.getUniformLocation(p, u)
+    const link = (fragment: string): WebGLProgram => {
+      const p = gl.createProgram()!
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, VERTEX))
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fragment))
+      gl.linkProgram(p)
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+        throw new Error(gl.getProgramInfoLog(p) ?? 'link error')
+      return p
+    }
+    this.program = link(FRAGMENT)
+    for (const u of UNIFORMS) this.loc[u] = gl.getUniformLocation(this.program, u)
+    this.styleProgram = link(STYLE_FRAGMENT)
+    for (const u of STYLE_UNIFORMS) this.styleLoc[u] = gl.getUniformLocation(this.styleProgram, u)
+    this.styledTex = this.passTex = this.passFbo = null
+    this.passKey = ''
+    if (this.styledSource) this.styledTex = this.makeTexture(this.styledSource)
     gl.bindVertexArray(gl.createVertexArray())
   }
 
@@ -88,6 +132,15 @@ export class EditRenderer {
     this.srcW = width
     this.srcH = height
     this.upload(src, width, height)
+  }
+
+  /** The photo as an AI style made it (any size; it is stretched over the photo), or null for none. */
+  setStyled(img: TexImageSource | null): void {
+    this.styledSource = img
+    this.styledVersion++
+    const gl = this.gl
+    if (this.styledTex) gl.deleteTexture(this.styledTex)
+    this.styledTex = img ? this.makeTexture(img) : null
   }
 
   /** A video's picture of the moment. (Only for edits without detail effects: those need more preparation.) */
@@ -104,12 +157,16 @@ export class EditRenderer {
 
   private upload(src: TexImageSource, w: number, h: number): void {
     this.retouchKey = NONE
+    this.passKey = ''
     this.maskKey = ''
     this.gl.activeTexture(this.gl.TEXTURE0)
     if (this.texture) this.gl.deleteTexture(this.texture)
     this.texture = this.makeTexture(src)
     const s = Math.min(1, LOW_SIDE / Math.max(w, h))
-    const small = new OffscreenCanvas(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)))
+    const small = new OffscreenCanvas(
+      Math.max(1, Math.round(w * s)),
+      Math.max(1, Math.round(h * s))
+    )
     const ctx = small.getContext('2d', { alpha: false })!
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(src as CanvasImageSource, 0, 0, small.width, small.height)
@@ -144,15 +201,78 @@ export class EditRenderer {
       this.retouchKey = retouch
       gl.activeTexture(gl.TEXTURE0)
       if (this.texture) gl.deleteTexture(this.texture)
-      this.texture = this.makeTexture(retouch === NONE ? this.source : retouched(this.source as CanvasImageSource, this.srcW, this.srcH, p.spots, p.eyes))
+      this.texture = this.makeTexture(
+        retouch === NONE
+          ? this.source
+          : retouched(this.source as CanvasImageSource, this.srcW, this.srcH, p.spots, p.eyes)
+      )
     }
+    this.prepareStyle(p)
     const strokes = p.strokes.length ? JSON.stringify(p.strokes) : NONE
     if (strokes !== this.maskKey) {
       this.maskKey = strokes
       gl.activeTexture(gl.TEXTURE2)
       if (this.mask) gl.deleteTexture(this.mask)
-      this.mask = this.makeTexture(p.strokes.length ? brushMask(p.strokes, this.srcW, this.srcH) : new ImageData(1, 1))
+      this.mask = this.makeTexture(
+        p.strokes.length ? brushMask(p.strokes, this.srcW, this.srcH) : new ImageData(1, 1)
+      )
     }
+  }
+
+  /** Which effect the edits ask for and can have now: none when there is no style, or an AI style has no picture yet. */
+  private effectOf(p: EditParams): number {
+    if (!p.style || p.style.strength <= 0) return 0
+    return EFFECTS[p.style.id] ?? (this.styledTex ? 1 : 0)
+  }
+
+  /** Draw the photo in its style into passTex, when the style, its strength or the photo under it changed. */
+  private prepareStyle(p: EditParams): void {
+    const effect = this.effectOf(p)
+    if (!effect || !this.texture) return
+    const key = `${this.retouchKey}|${effect}|${p.style!.strength}|${this.styledVersion}|${this.srcW}x${this.srcH}`
+    if (key === this.passKey && this.passTex) return
+    this.passKey = key
+    const gl = this.gl
+    if (!this.passTex) {
+      this.passFbo = gl.createFramebuffer()
+    } else gl.deleteTexture(this.passTex)
+    gl.activeTexture(gl.TEXTURE3)
+    this.passTex = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, this.passTex)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      this.srcW,
+      this.srcH,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      null
+    )
+    for (const [k, v] of [
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]
+    ])
+      gl.texParameteri(gl.TEXTURE_2D, k, v)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.passFbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.passTex, 0)
+    gl.viewport(0, 0, this.srcW, this.srcH)
+    gl.useProgram(this.styleProgram)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.texture)
+    gl.uniform1i(this.styleLoc.u_src, 0)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, this.styledTex)
+    gl.uniform1i(this.styleLoc.u_styled, 1)
+    gl.uniform1i(this.styleLoc.u_effect, effect)
+    gl.uniform1f(this.styleLoc.u_strength, p.style!.strength / 100)
+    const step = Math.max(1, Math.max(this.srcW, this.srcH) / DETAIL_SIDE)
+    gl.uniform2f(this.styleLoc.u_px, step / this.srcW, step / this.srcH)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
 
   /** Draw the edited image at outW × outH (the canvas is resized to match). */
@@ -165,7 +285,7 @@ export class EditRenderer {
     gl.viewport(0, 0, outW, outH)
     gl.useProgram(this.program)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.texture)
+    gl.bindTexture(gl.TEXTURE_2D, this.effectOf(p) && this.passTex ? this.passTex : this.texture)
     gl.uniform1i(this.loc.u_src, 0)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, this.low)
@@ -215,13 +335,18 @@ export class EditRenderer {
     if (this.lost || gl.isContextLost() || !this.texture)
       throw new Error('The graphics processor was reset while rendering. Please try again.')
     if (gl.drawingBufferWidth !== outW || gl.drawingBufferHeight !== outH)
-      throw new Error('This computer’s graphics couldn’t render an image this large. Choose a smaller size.')
+      throw new Error(
+        'This computer’s graphics couldn’t render an image this large. Choose a smaller size.'
+      )
   }
 
   dispose(): void {
     if (this.texture) this.gl.deleteTexture(this.texture)
     if (this.low) this.gl.deleteTexture(this.low)
     if (this.mask) this.gl.deleteTexture(this.mask)
+    if (this.styledTex) this.gl.deleteTexture(this.styledTex)
+    if (this.passTex) this.gl.deleteTexture(this.passTex)
+    if (this.passFbo) this.gl.deleteFramebuffer(this.passFbo)
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

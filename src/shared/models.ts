@@ -1,0 +1,179 @@
+/**
+ * AI models picx can download (the catalog), how each one wants its pictures (the recipe), and the built-in styles,
+ * which need no model.
+ */
+
+export type ModelUse = 'style' | 'mask' | 'erase' | 'colorize' | 'upscale'
+export type Range = '0..1' | '-1..1' | '0..255'
+
+/** How a picture goes into the model and comes out of it. Only these values are understood. */
+export interface Recipe {
+  layout: 'nchw' | 'nhwc'
+  range: Range
+  /** The output's range, when not the same as the input's. */
+  outRange?: Range
+  channels: 'rgb' | 'bgr'
+  /** Each side is rounded to a multiple of this. */
+  multiple: number
+  /** The model only takes this size [width, height]; null for any size. */
+  fixed: [number, number] | null
+  /** The longest side the model is run at. */
+  maxSide: number
+  /** A second input: the picture whose look is copied, as size × size. */
+  styleImage?: { size: number }
+  /** False when the model takes one picture without a batch dimension. Default true. */
+  batch?: boolean
+  /** 'imagenet': after `range` 0..1, subtract the ImageNet mean and divide by its spread. */
+  norm?: 'imagenet'
+  /** The output is light where it should be dark (drawings as white lines on black). */
+  invert?: boolean
+}
+
+const RECIPE_KEYS = [
+  'layout',
+  'range',
+  'outRange',
+  'channels',
+  'multiple',
+  'fixed',
+  'maxSide',
+  'styleImage',
+  'batch',
+  'norm',
+  'invert'
+]
+
+export interface ModelEntry {
+  id: string
+  group: string
+  name: string
+  use: ModelUse
+  url: string
+  bytes: number
+  sha256: string
+  licence: string
+  licenceUrl: string
+  sourceUrl: string
+  /** File name of the sample picture beside the catalog. */
+  sample: string
+  note?: string
+  /** Checked separately: an entry whose recipe this picx doesn't understand is listed as needing a newer picx. */
+  recipe: Recipe
+}
+
+export interface Catalog {
+  version: 1
+  /** ISO date; the newer of the bundled and stored catalogs is used. */
+  updated?: string
+  models: ModelEntry[]
+}
+
+export type ModelState =
+  | { kind: 'absent' }
+  | { kind: 'downloading'; fraction: number }
+  | { kind: 'ready' }
+  | { kind: 'failed'; reason: string }
+
+export interface ModelInfo {
+  entry: ModelEntry
+  state: ModelState
+  /** False for a downloaded model the catalog no longer lists. */
+  listed: boolean
+  /** False when this picx doesn't understand the model's recipe. */
+  supported: boolean
+}
+
+export const MODEL_ID = /^[a-z0-9-]{1,40}$/
+const USES: ModelUse[] = ['style', 'mask', 'erase', 'colorize', 'upscale']
+const RANGES: Range[] = ['0..1', '-1..1', '0..255']
+
+const isObj = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === 'object' && !Array.isArray(x)
+const str = (x: unknown, max = 500): x is string =>
+  typeof x === 'string' && x.length > 0 && x.length <= max
+const https = (x: unknown): x is string => {
+  if (!str(x, 2000)) return false
+  try {
+    return new URL(x).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+const side = (x: unknown): x is number =>
+  Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 8192
+
+/** A recipe this picx can follow exactly; any setting it doesn't know makes it unsupported (a newer picx's model). */
+export function recipeSupported(r: unknown): r is Recipe {
+  if (!isObj(r)) return false
+  if (Object.keys(r).some((k) => !RECIPE_KEYS.includes(k))) return false
+  if (r.batch !== undefined && typeof r.batch !== 'boolean') return false
+  if (r.invert !== undefined && typeof r.invert !== 'boolean') return false
+  if (r.norm !== undefined && r.norm !== 'imagenet') return false
+  if (r.layout !== 'nchw' && r.layout !== 'nhwc') return false
+  if (!RANGES.includes(r.range as Range)) return false
+  if (r.outRange !== undefined && !RANGES.includes(r.outRange as Range)) return false
+  if (r.channels !== 'rgb' && r.channels !== 'bgr') return false
+  if (!side(r.multiple) || !side(r.maxSide)) return false
+  if (r.fixed !== null && !(Array.isArray(r.fixed) && r.fixed.length === 2 && r.fixed.every(side)))
+    return false
+  if (r.styleImage !== undefined && !(isObj(r.styleImage) && side(r.styleImage.size))) return false
+  return true
+}
+
+function parseEntry(x: unknown): ModelEntry | null {
+  if (!isObj(x)) return null
+  const e = x
+  if (!(typeof e.id === 'string' && MODEL_ID.test(e.id))) return null
+  if (!str(e.group, 100) || !str(e.name, 100) || !USES.includes(e.use as ModelUse)) return null
+  if (!https(e.url) || !https(e.licenceUrl) || !https(e.sourceUrl)) return null
+  if (!(Number.isInteger(e.bytes) && (e.bytes as number) > 0)) return null
+  if (!(typeof e.sha256 === 'string' && /^[0-9a-f]{64}$/.test(e.sha256))) return null
+  if (!str(e.licence, 100) || !(typeof e.sample === 'string' && /^[\w.-]{1,100}$/.test(e.sample)))
+    return null
+  if (e.note !== undefined && !str(e.note, 300)) return null
+  if (!isObj(e.recipe)) return null
+  return {
+    id: e.id,
+    group: e.group,
+    name: e.name,
+    use: e.use as ModelUse,
+    url: e.url,
+    bytes: e.bytes as number,
+    sha256: e.sha256,
+    licence: e.licence,
+    licenceUrl: e.licenceUrl,
+    sourceUrl: e.sourceUrl,
+    sample: e.sample,
+    ...(e.note !== undefined ? { note: e.note as string } : {}),
+    recipe: e.recipe as unknown as Recipe
+  }
+}
+
+/** A catalog from anywhere (bundled, stored, downloaded); null if anything in it is malformed. */
+export function parseCatalog(json: unknown): Catalog | null {
+  if (!isObj(json) || json.version !== 1 || !Array.isArray(json.models)) return null
+  if (json.updated !== undefined && !str(json.updated, 40)) return null
+  const models: ModelEntry[] = []
+  for (const m of json.models) {
+    const e = parseEntry(m)
+    if (!e || models.some((o) => o.id === e.id)) return null
+    models.push(e)
+  }
+  return {
+    version: 1,
+    ...(json.updated !== undefined ? { updated: json.updated as string } : {}),
+    models
+  }
+}
+
+export const BUILTIN_STYLES = [
+  { id: 'fx-cartoon', name: 'Cartoon' },
+  { id: 'fx-sketch', name: 'Sketch' },
+  { id: 'fx-oil', name: 'Oil paint' },
+  { id: 'fx-dots', name: 'Comic dots' },
+  { id: 'fx-pixel', name: 'Pixel art' }
+] as const
+
+export type BuiltinStyleId = (typeof BUILTIN_STYLES)[number]['id']
+export const isBuiltinStyle = (id: string): id is BuiltinStyleId =>
+  BUILTIN_STYLES.some((s) => s.id === id)

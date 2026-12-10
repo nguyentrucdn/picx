@@ -1,6 +1,7 @@
 """Newline-delimited JSON-RPC over stdio."""
 
 import json
+import queue
 import sys
 import threading
 import time
@@ -9,6 +10,7 @@ from .runner import CRASH_ERROR, Job, ModelsUnavailable, Runner
 
 EXIT_MODELS_BROKEN = 3
 from .store import Store
+from .stylize import stylize
 
 
 class Server:
@@ -20,6 +22,10 @@ class Server:
         self.idle_timeout = idle_timeout
         self.active_at = time.monotonic()  # last request answered or job finished
         self.stop = threading.Event()
+        # Restyling a photo takes seconds: it runs on its own thread, so analysis and other requests carry on.
+        self.styling = 0  # requests not yet answered; the engine does not idle out while any are
+        self.style_jobs: queue.Queue = queue.Queue()
+        threading.Thread(target=self.style_loop, daemon=True).start()
         self.runner.skip = set(skip)
         self.runner.skip_faces = set(skip_faces)
         self.runner.no_people = no_people
@@ -39,6 +45,11 @@ class Server:
             rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
         except (json.JSONDecodeError, AttributeError) as e:
             self.emit({"event": "error", "message": f"bad request: {e}"})
+            return
+        if method == "stylize":
+            with self.out_lock:
+                self.styling += 1
+            self.style_jobs.put((rid, params))
             return
         try:
             result = self.dispatch(method, params)
@@ -87,6 +98,22 @@ class Server:
             return {}
         raise ValueError(f"unknown method {method}")
 
+    def style_loop(self) -> None:
+        while True:
+            rid, p = self.style_jobs.get()
+            try:
+                result = stylize(
+                    str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]),
+                    str(p["style_image"]) if p.get("style_image") else None,
+                )
+                self.emit({"id": rid, "result": result})
+            except Exception as e:  # noqa: BLE001
+                self.emit({"id": rid, "error": f"{type(e).__name__}: {e}"})
+            finally:
+                with self.out_lock:
+                    self.styling -= 1
+                self.active_at = time.monotonic()
+
     def read_loop(self) -> None:
         for line in sys.stdin:
             if line.strip():
@@ -105,7 +132,7 @@ class Server:
             job = self.runner.next_job(timeout=0.5)
             if job is None:
                 with self.handling:  # never exit in the middle of answering a request
-                    if self.runner.status()["state"] == "idle" and time.monotonic() - self.active_at > self.idle_timeout:
+                    if self.runner.status()["state"] == "idle" and not self.styling and time.monotonic() - self.active_at > self.idle_timeout:
                         self.emit({"event": "idle"})
                         return 0
                 continue

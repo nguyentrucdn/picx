@@ -9,13 +9,19 @@ const SAVE_PREVIEW_MAX = 2048
  * Change a photo's saved edits outside the editor (viewer rotate/flip): read the saved edits, apply `change`, render the
  * edited preview from the unedited one and save both. Returns the new edit version (0 when the result is no edit).
  */
-export async function applyQuickEdit(item: MediaItem, change: (p: EditParams) => EditParams): Promise<number> {
+export async function applyQuickEdit(
+  item: MediaItem,
+  change: (p: EditParams) => EditParams
+): Promise<number> {
   const saved = await window.picx.getEdits(item.id)
   const next = change(saved ? normalizeEdits(saved.params) : DEFAULT_EDITS)
-  const source = await loadBitmap(`picx://preview/${item.id}?edited=0&open=${Date.now()}`, SAVE_PREVIEW_MAX)
+  const source = await loadBitmap(
+    `picx://preview/${item.id}?edited=0&open=${Date.now()}`,
+    SAVE_PREVIEW_MAX
+  )
   let jpeg: Uint8Array
   try {
-    jpeg = await renderToJpeg(source, next, SAVE_PREVIEW_MAX)
+    jpeg = await renderToJpeg(source, next, SAVE_PREVIEW_MAX, String(item.id))
   } finally {
     source.close()
   }

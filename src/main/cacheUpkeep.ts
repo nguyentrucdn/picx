@@ -39,23 +39,49 @@ export async function cacheUsage(userData: string): Promise<{ bytes: number; fil
  * current edit version of the current content, and stale temp files. Only touches `<userData>/cache`.
  * Files written during the cleanup are never removed.
  */
-export async function cleanCache(db: Db, userData: string): Promise<{ removed: number; freedBytes: number }> {
+export async function cleanCache(
+  db: Db,
+  userData: string
+): Promise<{ removed: number; freedBytes: number }> {
   // Every derivative is written after its media/edits row exists, so a file older than this moment
   // whose key isn't in the database read below is a true orphan. Anything newer may belong to a photo
   // being imported or an edit being saved right now: keep it (2 s margin for coarse file-system clocks).
   const cutoff = Date.now() - 2000
-  const hashes = new Set((db.prepare('SELECT DISTINCT content_hash AS h FROM media').all() as { h: string }[]).map((r) => r.h))
+  const hashes = new Set(
+    (db.prepare('SELECT DISTINCT content_hash AS h FROM media').all() as { h: string }[]).map(
+      (r) => r.h
+    )
+  )
   const edited = new Set(
-    (db.prepare('SELECT m.content_hash AS h, e.version AS v FROM edits e JOIN media m ON m.id = e.media_id').all() as {
-      h: string
-      v: number
-    }[]).map((r) => `${r.h}-e${r.v}`)
+    (
+      db
+        .prepare(
+          'SELECT m.content_hash AS h, e.version AS v FROM edits e JOIN media m ON m.id = e.media_id'
+        )
+        .all() as {
+        h: string
+        v: number
+      }[]
+    ).map((r) => `${r.h}-e${r.v}`)
+  )
+  // Styled pictures are made again when needed: only those a saved edit uses are worth keeping.
+  const styles = new Set(
+    (
+      db
+        .prepare(
+          "SELECT media_id AS id, json_extract(params, '$.style.id') AS s FROM edits WHERE s IS NOT NULL"
+        )
+        .all() as {
+        id: number
+        s: string
+      }[]
+    ).map((r) => `${r.id}-${r.s}`)
   )
   const now = Date.now()
   let removed = 0
   let freedBytes = 0
   const root = cacheRoot(userData)
-  for (const kind of ['thumbs', 'previews', 'fullres', 'edited']) {
+  for (const kind of ['thumbs', 'previews', 'fullres', 'edited', 'styled']) {
     for await (const f of files(join(root, kind))) {
       const name = basename(f)
       const s = await stat(f).catch(() => null)
@@ -63,7 +89,10 @@ export async function cleanCache(db: Db, userData: string): Promise<{ removed: n
       let orphan: boolean
       if (s.mtimeMs >= cutoff) orphan = false
       else if (name.endsWith('.tmp')) orphan = now - s.mtimeMs > TEMP_GRACE_MS
-      else if (kind === 'edited') {
+      else if (kind === 'styled') {
+        const m = name.match(/^(\d+)-\d+-\d+-([a-z0-9-]+?)(?:-[0-9a-f]{16})?\.png$/)
+        orphan = name.endsWith('.png') && !(m && styles.has(`${m[1]}-${m[2]}`))
+      } else if (kind === 'edited') {
         const m = name.match(/^(.+-e\d+)\.(webp|jpg)$/)
         orphan = !!m && !edited.has(m[1])
       } else {
@@ -84,7 +113,9 @@ export async function cleanCache(db: Db, userData: string): Promise<{ removed: n
 }
 
 export function countMissing(db: Db): number {
-  return (db.prepare("SELECT COUNT(*) AS n FROM media WHERE status = 'missing'").get() as { n: number }).n
+  return (
+    db.prepare("SELECT COUNT(*) AS n FROM media WHERE status = 'missing'").get() as { n: number }
+  ).n
 }
 
 /** Forget library items whose files are gone (rows only — never files). Edits/album links cascade. */

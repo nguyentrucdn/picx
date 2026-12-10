@@ -2,7 +2,6 @@ import { useRef } from 'react'
 import type { CropRect } from '@shared/edits'
 import { dragCrop, type Handle } from './cropMath'
 
-
 /** Draggable crop rectangle over the full frame. `aspect` is width/height in frame pixels (null = free). */
 export function CropOverlay(props: {
   rect: CropRect
@@ -17,7 +16,16 @@ export function CropOverlay(props: {
     const d = drag.current
     if (!d || !box.current) return
     const b = box.current.getBoundingClientRect()
-    props.onChange(dragCrop(d.h, d.r, (e.clientX - d.x) / b.width, (e.clientY - d.y) / b.height, props.aspect, props.frameAspect))
+    props.onChange(
+      dragCrop(
+        d.h,
+        d.r,
+        (e.clientX - d.x) / b.width,
+        (e.clientY - d.y) / b.height,
+        props.aspect,
+        props.frameAspect
+      )
+    )
   }
 
   const start = (h: Handle) => (e: React.PointerEvent) => {
@@ -27,10 +35,21 @@ export function CropOverlay(props: {
   }
   const { x, y, w, h } = props.rect
   return (
-    <div className="crop-layer" ref={box} onPointerMove={onMove} onPointerUp={() => (drag.current = null)} data-testid="crop">
+    <div
+      className="crop-layer"
+      ref={box}
+      onPointerMove={onMove}
+      onPointerUp={() => (drag.current = null)}
+      data-testid="crop"
+    >
       <div
         className="crop-rect"
-        style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }}
+        style={{
+          left: `${x * 100}%`,
+          top: `${y * 100}%`,
+          width: `${w * 100}%`,
+          height: `${h * 100}%`
+        }}
         onPointerDown={start('move')}
       >
         <div className="crop-grid" />

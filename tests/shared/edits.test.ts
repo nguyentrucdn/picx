@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  DEFAULT_EDITS, PRESETS, geometryMatrix, isIdentity, mirrorEdits, normalizeEdits, outputSize, straightenInscribedScale, turnEdits,
+  DEFAULT_EDITS, PRESETS, geometryMatrix, isIdentity, lookOf, mirrorEdits, normalizeEdits, outputSize, sameLook, straightenInscribedScale, turnEdits, withLook,
   type EditParams
 } from '../../src/shared/edits'
 
@@ -140,5 +140,31 @@ describe('turnEdits / mirrorEdits', () => {
 
   test('the output size swaps on a turn', () => {
     expect(outputSize(600, 400, turnEdits(DEFAULT_EDITS, 1))).toEqual(outputSize(400, 600, DEFAULT_EDITS))
+  })
+})
+
+describe('styles in edits', () => {
+  test('normalizeEdits keeps a style, clamps strength, keeps unknown ids', () => {
+    expect(normalizeEdits({ style: { id: 'gone-model', strength: 150 } }).style).toEqual({ id: 'gone-model', strength: 100 })
+    expect(normalizeEdits({ style: { id: 'fx-oil', strength: 40, ref: 'ab'.repeat(8) } }).style).toEqual({ id: 'fx-oil', strength: 40, ref: 'ab'.repeat(8) })
+    expect(normalizeEdits({ style: { id: 'fx-oil', strength: 40, ref: '../x' } }).style).toEqual({ id: 'fx-oil', strength: 40 })
+    expect(normalizeEdits({ style: { id: 'fx-oil' } }).style).toEqual({ id: 'fx-oil', strength: 100 })
+    expect(normalizeEdits({ style: { id: 'BAD ID', strength: 50 } }).style).toBeNull()
+    expect(normalizeEdits({}).style).toBeNull()
+    expect(DEFAULT_EDITS.style).toBeNull()
+  })
+
+  test('a style is not identity', () => {
+    expect(isIdentity({ ...DEFAULT_EDITS, style: { id: 'fx-cartoon', strength: 100 } })).toBe(false)
+  })
+
+  test('copied looks carry the style; looks without one (Auto, built-in presets) keep the photo\'s', () => {
+    const styled: EditParams = { ...DEFAULT_EDITS, exposure: 1, style: { id: 'fx-cartoon', strength: 60 } }
+    expect(lookOf(styled).style).toEqual({ id: 'fx-cartoon', strength: 60 })
+    expect('style' in lookOf(DEFAULT_EDITS)).toBe(false)
+    expect(withLook(DEFAULT_EDITS, lookOf(styled)).style).toEqual({ id: 'fx-cartoon', strength: 60 })
+    expect(withLook(styled, { contrast: 10 }).style).toEqual({ id: 'fx-cartoon', strength: 60 })
+    expect(withLook(styled, PRESETS.warm, 'warm').style).toEqual({ id: 'fx-cartoon', strength: 60 })
+    expect(sameLook(lookOf(styled), lookOf({ ...styled, style: null }))).toBe(false)
   })
 })

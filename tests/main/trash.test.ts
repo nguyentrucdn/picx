@@ -101,6 +101,9 @@ describe('trashMedia', () => {
       // clipboard/keeper.ts removes only its own `<id>.png` pictures (guarded in removeFile); clipboard/watcher.ts only
       // the files it was handed in its own temp folder (guarded in removeOwn).
       if (f.endsWith(join('clipboard', 'keeper.ts')) || f.endsWith(join('clipboard', 'watcher.ts'))) return false
+      // models/store.ts removes only its own `<id>.onnx` models and `.part` files in <userData>/models, and the styled
+      // pictures made with a model in <userData>/cache/styled (ids checked against MODEL_ID).
+      if (f.endsWith(join('models', 'store.ts'))) return false
       // quickTemp.ts removes only its own temporary folder (guarded in removeQuickTemp).
       if (f.endsWith(join('main', 'quickTemp.ts'))) return false
       return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)

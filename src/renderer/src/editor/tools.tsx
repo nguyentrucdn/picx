@@ -18,7 +18,12 @@ const MARKUP: [Tool, string, string][] = [
 ]
 const DRAGGED: Tool[] = ['arrow', 'box', 'hide']
 const ROUND: Tool[] = ['spot', 'eye', 'lighten', 'darken']
-const NAMES: Record<Mark['type'], string> = { arrow: 'Arrow', box: 'Box', text: 'Text', hide: 'Hidden part' }
+const NAMES: Record<Mark['type'], string> = {
+  arrow: 'Arrow',
+  box: 'Box',
+  text: 'Text',
+  hide: 'Hidden part'
+}
 
 export interface ToolState {
   tool: Tool | null
@@ -27,14 +32,26 @@ export interface ToolState {
   color: string
 }
 
-/** The panel's Retouch and Markup sections. */
-export function ToolPanel(props: { state: ToolState; params: EditParams; onState(s: ToolState): void; onChange(p: EditParams): void }): React.JSX.Element {
+/** The panel's Retouch or Markup tab. */
+export function ToolPanel(props: {
+  part: 'retouch' | 'markup'
+  state: ToolState
+  params: EditParams
+  onState(s: ToolState): void
+  onChange(p: EditParams): void
+}): React.JSX.Element {
   const { state, params } = props
   const pick = (t: Tool): void => props.onState({ ...state, tool: state.tool === t ? null : t })
   const buttons = (list: [Tool, string, string][]): React.JSX.Element => (
     <div className="presets">
       {list.map(([t, label, hint]) => (
-        <button key={t} className={state.tool === t ? 'on' : ''} title={hint} onClick={() => pick(t)} data-testid={`tool-${t}`}>
+        <button
+          key={t}
+          className={state.tool === t ? 'on' : ''}
+          title={hint}
+          onClick={() => pick(t)}
+          data-testid={`tool-${t}`}
+        >
           {label}
         </button>
       ))}
@@ -45,50 +62,78 @@ export function ToolPanel(props: { state: ToolState; params: EditParams; onState
   const retouched = params.spots.length + params.eyes.length + params.strokes.length
   return (
     <>
-      <section>
-        <h4>Retouch</h4>
-        {buttons(RETOUCH)}
-        {state.tool && ROUND.includes(state.tool) && (
-          <>
-            <p className="muted tool-hint">{hint}. Esc when done.</p>
-            <label className="slider">
-              <span>Size</span>
-              <span />
-              <input type="range" aria-label="Brush size" min={4} max={120} value={state.size * 1000} onChange={(e) => props.onState({ ...state, size: Number(e.target.value) / 1000 })} />
-            </label>
-          </>
-        )}
-        {retouched > 0 && (
-          <button className="ghost" onClick={() => props.onChange({ ...params, spots: [], eyes: [], strokes: [] })}>
-            Remove all retouching
-          </button>
-        )}
-      </section>
-      <section>
-        <h4>Markup</h4>
-        {buttons(MARKUP)}
-        {inMarkup && (
-          <>
-            <p className="muted tool-hint">{hint}. Esc when done.</p>
-            {state.tool !== 'hide' && (
-              <div className="swatches">
-                {COLORS.map((c) => (
-                  <button key={c} aria-label={`Colour ${c}`} className={state.color === c ? 'on' : ''} style={{ background: c }} onClick={() => props.onState({ ...state, color: c })} />
-                ))}
-              </div>
-            )}
-          </>
-        )}
-        {params.marks.length > 0 && (
-          <div className="presets">
-            {params.marks.map((m, i) => (
-              <button key={i} className="ghost small" title="Remove" data-testid="mark" onClick={() => props.onChange({ ...params, marks: params.marks.filter((_, k) => k !== i) })}>
-                {m.type === 'text' ? `“${m.text.slice(0, 12)}”` : NAMES[m.type]} ✕
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+      {props.part === 'retouch' && (
+        <section>
+          <h4>Retouch</h4>
+          {buttons(RETOUCH)}
+          {state.tool && ROUND.includes(state.tool) && (
+            <>
+              <p className="muted tool-hint">{hint}. Esc when done.</p>
+              <label className="slider">
+                <span>Size</span>
+                <span />
+                <input
+                  type="range"
+                  aria-label="Brush size"
+                  min={4}
+                  max={120}
+                  value={state.size * 1000}
+                  onChange={(e) => props.onState({ ...state, size: Number(e.target.value) / 1000 })}
+                />
+              </label>
+            </>
+          )}
+          {retouched > 0 && (
+            <button
+              className="ghost"
+              onClick={() => props.onChange({ ...params, spots: [], eyes: [], strokes: [] })}
+            >
+              Remove all retouching
+            </button>
+          )}
+        </section>
+      )}
+      {props.part === 'markup' && (
+        <section>
+          <h4>Markup</h4>
+          {buttons(MARKUP)}
+          {inMarkup && (
+            <>
+              <p className="muted tool-hint">{hint}. Esc when done.</p>
+              {state.tool !== 'hide' && (
+                <div className="swatches">
+                  {COLORS.map((c) => (
+                    <button
+                      key={c}
+                      aria-label={`Colour ${c}`}
+                      className={state.color === c ? 'on' : ''}
+                      style={{ background: c }}
+                      onClick={() => props.onState({ ...state, color: c })}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {params.marks.length > 0 && (
+            <div className="presets">
+              {params.marks.map((m, i) => (
+                <button
+                  key={i}
+                  className="ghost small"
+                  title="Remove"
+                  data-testid="mark"
+                  onClick={() =>
+                    props.onChange({ ...params, marks: params.marks.filter((_, k) => k !== i) })
+                  }
+                >
+                  {m.type === 'text' ? `“${m.text.slice(0, 12)}”` : NAMES[m.type]} ✕
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </>
   )
 }
@@ -120,11 +165,21 @@ export function ToolOverlay(props: {
   /** Pointer → CSS pixels on the photo. */
   const at = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
     const r = box.current!.getBoundingClientRect()
-    return { x: Math.min(r.width, Math.max(0, e.clientX - r.left)), y: Math.min(r.height, Math.max(0, e.clientY - r.top)) }
+    return {
+      x: Math.min(r.width, Math.max(0, e.clientX - r.left)),
+      y: Math.min(r.height, Math.max(0, e.clientY - r.top))
+    }
   }
-  const src = (q: { x: number; y: number }): [number, number] => outputToSource(source.width, source.height, params, q.x / props.width, q.y / props.height)
+  const src = (q: { x: number; y: number }): [number, number] =>
+    outputToSource(source.width, source.height, params, q.x / props.width, q.y / props.height)
   const mark = (type: Mark['type'], a: [number, number], b: [number, number], text = ''): void => {
-    props.onChange({ ...latest.current, marks: [...latest.current.marks, { type, x1: a[0], y1: a[1], x2: b[0], y2: b[1], text, color: state.color }] })
+    props.onChange({
+      ...latest.current,
+      marks: [
+        ...latest.current.marks,
+        { type, x1: a[0], y1: a[1], x2: b[0], y2: b[1], text, color: state.color }
+      ]
+    })
     props.onCommit()
   }
 
@@ -136,10 +191,17 @@ export function ToolOverlay(props: {
     const r = state.size
     if (state.tool === 'spot') {
       const s = Math.min(1, 700 / Math.max(source.width, source.height))
-      const c = new OffscreenCanvas(Math.max(1, Math.round(source.width * s)), Math.max(1, Math.round(source.height * s)))
+      const c = new OffscreenCanvas(
+        Math.max(1, Math.round(source.width * s)),
+        Math.max(1, Math.round(source.height * s))
+      )
       const ctx = c.getContext('2d', { willReadFrequently: true })!
       ctx.drawImage(source, 0, 0, c.width, c.height)
-      const from = pickSource(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { x, y, r })
+      const from = pickSource(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, {
+        x,
+        y,
+        r
+      })
       props.onChange({ ...params, spots: [...params.spots, { x, y, r, ...from }] })
       return props.onCommit()
     }
@@ -159,7 +221,8 @@ export function ToolOverlay(props: {
         },
         () => {
           setDrag(null)
-          if (Math.hypot(to.x - p0.x, to.y - p0.y) > 8) mark(state.tool as Mark['type'], src(p0), src(to))
+          if (Math.hypot(to.x - p0.x, to.y - p0.y) > 8)
+            mark(state.tool as Mark['type'], src(p0), src(to))
         }
       )
       return
@@ -169,7 +232,11 @@ export function ToolOverlay(props: {
     const before = params.strokes
     const stroke: Stroke = { pts: [[x, y]], r, amount: state.tool === 'lighten' ? 0.6 : -0.6 }
     let last = p0
-    const show = (): void => props.onChange({ ...latest.current, strokes: [...before, { ...stroke, pts: [...stroke.pts] }] }, key)
+    const show = (): void =>
+      props.onChange(
+        { ...latest.current, strokes: [...before, { ...stroke, pts: [...stroke.pts] }] },
+        key
+      )
     show()
     track(
       (ev) => {
@@ -203,13 +270,27 @@ export function ToolOverlay(props: {
       onPointerMove={(e) => setCursor(at(e))}
       onPointerLeave={() => setCursor(null)}
     >
-      {cursor && ROUND.includes(state.tool) && <div className="brush-ring" style={{ left: cursor.x - d / 2, top: cursor.y - d / 2, width: d, height: d }} />}
+      {cursor && ROUND.includes(state.tool) && (
+        <div
+          className="brush-ring"
+          style={{ left: cursor.x - d / 2, top: cursor.y - d / 2, width: d, height: d }}
+        />
+      )}
       {drag && (
         <svg width="100%" height="100%">
           {state.tool === 'arrow' ? (
             <line {...drag} stroke={state.color} strokeWidth={3} />
           ) : (
-            <rect x={Math.min(drag.x1, drag.x2)} y={Math.min(drag.y1, drag.y2)} width={Math.abs(drag.x2 - drag.x1)} height={Math.abs(drag.y2 - drag.y1)} fill="none" stroke={state.tool === 'hide' ? '#fff' : state.color} strokeWidth={2} strokeDasharray={state.tool === 'hide' ? '6 4' : undefined} />
+            <rect
+              x={Math.min(drag.x1, drag.x2)}
+              y={Math.min(drag.y1, drag.y2)}
+              width={Math.abs(drag.x2 - drag.x1)}
+              height={Math.abs(drag.y2 - drag.y1)}
+              fill="none"
+              stroke={state.tool === 'hide' ? '#fff' : state.color}
+              strokeWidth={2}
+              strokeDasharray={state.tool === 'hide' ? '6 4' : undefined}
+            />
           )}
         </svg>
       )}
@@ -220,7 +301,12 @@ export function ToolOverlay(props: {
           aria-label="Text"
           value={typing.text}
           maxLength={300}
-          style={{ left: typing.x, top: typing.y, fontSize: Math.max(12, props.unit * 0.035), color: state.color }}
+          style={{
+            left: typing.x,
+            top: typing.y,
+            fontSize: Math.max(12, props.unit * 0.035),
+            color: state.color
+          }}
           onPointerDown={(e) => e.stopPropagation()}
           onChange={(e) => setTyping({ ...typing, text: e.target.value })}
           onKeyDown={(e) => {

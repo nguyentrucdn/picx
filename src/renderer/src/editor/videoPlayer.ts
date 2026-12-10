@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { clipAt, fadeAt, finishedMs, offsetOf, partAt, toFinished, type VideoProject } from '@shared/videoEdits'
+import {
+  clipAt,
+  fadeAt,
+  finishedMs,
+  offsetOf,
+  partAt,
+  toFinished,
+  type VideoProject
+} from '@shared/videoEdits'
 
 export interface Player {
   now: number
@@ -71,27 +79,33 @@ export function usePlayer(project: VideoProject | null): Player {
     if (music.current) music.current.volume = Math.min(1, (q.music?.volume ?? 1) * fade)
   }, [])
 
-  const show = useCallback((t: number) => {
-    const q = p.current
-    if (!q) return
-    const { clip, ms } = clipAt(q, t)
-    const c = q.clips[clip]
-    for (const [k, v] of videos.current) if (k !== c.key) v.pause()
-    shown.current = c.key
-    const v = videos.current.get(c.key)
-    if (v) {
-      v.currentTime = ms / 1000
-      if (on.current) void v.play().catch(() => undefined)
-    }
-    time.current = t
-    setNow(t)
-    sound()
-  }, [sound])
+  const show = useCallback(
+    (t: number) => {
+      const q = p.current
+      if (!q) return
+      const { clip, ms } = clipAt(q, t)
+      const c = q.clips[clip]
+      for (const [k, v] of videos.current) if (k !== c.key) v.pause()
+      shown.current = c.key
+      const v = videos.current.get(c.key)
+      if (v) {
+        v.currentTime = ms / 1000
+        if (on.current) void v.play().catch(() => undefined)
+      }
+      time.current = t
+      setNow(t)
+      sound()
+    },
+    [sound]
+  )
 
-  const seek = useCallback((t: number) => {
-    show(t)
-    syncMusic(true)
-  }, [show, syncMusic])
+  const seek = useCallback(
+    (t: number) => {
+      show(t)
+      syncMusic(true)
+    },
+    [show, syncMusic]
+  )
 
   const pause = useCallback(() => {
     on.current = false
@@ -105,13 +119,18 @@ export function usePlayer(project: VideoProject | null): Player {
     if (!q) return
     if (on.current) return pause()
     let t = time.current
-    if (partAt(q, t) < 0 || t >= q.parts.at(-1)!.end - 50) t = q.parts.find((x) => x.start > t)?.start ?? q.parts[0].start
+    if (partAt(q, t) < 0 || t >= q.parts.at(-1)!.end - 50)
+      t = q.parts.find((x) => x.start > t)?.start ?? q.parts[0].start
     on.current = true
     setPlaying(true)
     if (audio.current?.state === 'suspended') void audio.current.resume()
     const { clip } = clipAt(q, t)
     if (t !== time.current || q.clips[clip].key !== shown.current) show(t)
-    else void videos.current.get(shown.current)?.play().catch(() => undefined)
+    else
+      void videos.current
+        .get(shown.current)
+        ?.play()
+        .catch(() => undefined)
     sound()
     syncMusic(true)
     if (q.music) void music.current?.play().catch(() => undefined)
@@ -124,7 +143,9 @@ export function usePlayer(project: VideoProject | null): Player {
     const v = videos.current.get(shown.current)
     if (clip < 0 || !v || v.seeking) return
     const from = offsetOf(q, clip)
-    const t = v.ended ? from + q.clips[clip].ms : Math.min(from + v.currentTime * 1000, from + q.clips[clip].ms)
+    const t = v.ended
+      ? from + q.clips[clip].ms
+      : Math.min(from + v.currentTime * 1000, from + q.clips[clip].ms)
     const before = partAt(q, time.current)
     if (partAt(q, t) >= 0 && !v.ended) {
       time.current = t
@@ -134,7 +155,8 @@ export function usePlayer(project: VideoProject | null): Player {
       return
     }
     // past the end of a part, or of a video
-    const next = partAt(q, t) >= 0 ? t : q.parts.find((x, i) => i > before && x.start >= t - 1)?.start
+    const next =
+      partAt(q, t) >= 0 ? t : q.parts.find((x, i) => i > before && x.start >= t - 1)?.start
     if (next != null && next < (q.parts.at(-1)?.end ?? 0)) return show(next)
     pause()
     seek(q.parts[0].start)
@@ -154,7 +176,10 @@ export function usePlayer(project: VideoProject | null): Player {
   // Something changed: stay where we are, with the right video showing.
   useEffect(() => {
     if (!project) return
-    const t = Math.min(time.current, project.clips.reduce((n, c) => n + c.ms, 0))
+    const t = Math.min(
+      time.current,
+      project.clips.reduce((n, c) => n + c.ms, 0)
+    )
     if (t !== time.current || project.clips[clipAt(project, t).clip].key !== shown.current) show(t)
     else sound()
     const m = music.current
@@ -172,5 +197,16 @@ export function usePlayer(project: VideoProject | null): Player {
     []
   )
 
-  return { now, playing, at: () => time.current, attach, music, video: (k) => videos.current.get(k), seek, toggle, pause, tick }
+  return {
+    now,
+    playing,
+    at: () => time.current,
+    attach,
+    music,
+    video: (k) => videos.current.get(k),
+    seek,
+    toggle,
+    pause,
+    tick
+  }
 }

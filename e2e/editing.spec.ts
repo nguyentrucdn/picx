@@ -13,6 +13,7 @@ let ud: string
 
 const tile = (n: string) => win.locator(`[data-testid="tile"][title="${n}"]`)
 const value = (n: string): Promise<string> => win.getByTestId(`slider-${n}`).locator('input').inputValue()
+const tab = (name: string) => win.getByRole('tab', { name }).click()
 const set = (n: string, v: string) => win.getByTestId(`slider-${n}`).locator('input').fill(v)
 const idOf = (n: string): Promise<number> => win.evaluate((nm) => window.picx.queryMedia({ sort: 'taken_asc', text: nm }, 0, 9).then((r) => r.find((m) => m.name === nm)!.id), n)
 const edits = async (n: string) => win.evaluate((id) => window.picx.getEdits(id).then((e) => e?.params ?? null), await idOf(n))
@@ -75,6 +76,7 @@ test('Auto brightens a dark photo in one step; its own presets and the histogram
   expect(await value('sharpness')).toBe('0')
   await win.getByRole('button', { name: 'Crisp', exact: true }).click()
   expect([await value('contrast'), await value('sharpness')]).toEqual(['15', '40'])
+  await tab('Crop')
   await win.getByTitle('Rotate right', { exact: true }).click()
   await done()
   expect(await edits('a.jpg')).toMatchObject({ contrast: 15, sharpness: 40, rotate90: 1 })
@@ -167,6 +169,7 @@ test.describe('retouching', () => {
   test('spots and red eyes are fixed, brushes lighten and darken; undo works; the original stays', async () => {
     const before = await readFile(join(lib, 'wall.jpg'))
     await openEditor('wall.jpg')
+    await tab('Retouch')
     await win.getByTestId('tool-spot').click()
     await win.getByLabel('Brush size').fill('22')
     await click(0.3, 0.5)
@@ -195,6 +198,7 @@ test.describe('retouching', () => {
 
   test('retouching stays in place when the photo is cropped, turned and pasted onto', async () => {
     await openEditor('wall.jpg')
+    await tab('Crop')
     await win.getByTitle('Rotate right', { exact: true }).click()
     await win.getByText('Paste edits').click()
     await done()
@@ -202,7 +206,9 @@ test.describe('retouching', () => {
     // the fixed spot, now at 50 %, 30 % of the turned photo
     for (const v of await colour('wall.jpg', 0.49, 0.29, 0.02, 0.02)) expect(v).toBeGreaterThan(100)
     await openEditor('wall.jpg')
+    await tab('Retouch')
     await win.getByText('Remove all retouching').click()
+    await tab('Crop')
     await win.getByTitle('Rotate left', { exact: true }).click()
     await win.getByText('Reset', { exact: true }).click()
     await done()
@@ -212,6 +218,7 @@ test.describe('retouching', () => {
 
   test('markup is drawn on what’s saved and exported, and can be taken off', async () => {
     await openEditor('wall.jpg')
+    await tab('Markup')
     await win.getByTestId('tool-box').click()
     await drag(0.4, 0.4, 0.6, 0.6)
     await win.getByTestId('tool-arrow').click()
@@ -249,6 +256,7 @@ test.describe('retouching', () => {
 
   test('leaning is corrected without empty corners', async () => {
     await openEditor('wall.jpg')
+    await tab('Crop')
     await set('perspV', '80')
     await set('perspH', '-40')
     await done()

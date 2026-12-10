@@ -1,6 +1,7 @@
 import { outputSize, type EditParams } from '@shared/edits'
 import { withMarks } from './marks'
 import { EditRenderer } from './renderer'
+import { loadStyled, styleTarget } from './styled'
 
 export interface FullResRender {
   bytes: Uint8Array
@@ -52,14 +53,24 @@ export async function renderFullRes(
     const width = Math.max(1, Math.round(full.w * capped))
     const height = Math.max(1, Math.round(full.h * capped))
     r.setSource(bitmap, sw, sh)
+    // An AI style: drawn from the picture the model made; without the model, the photo is drawn without it.
+    const styled = await loadStyled(styleTarget(id), params.style)
+    if (styled && 'image' in styled) r.setStyled(styled.image)
     try {
       r.render(params, width, height)
       r.verifyOutput(width, height)
     } finally {
       bitmap.close()
+      if (styled && 'image' in styled) styled.image.close()
     }
     const blob = await withMarks(canvas, params, sw, sh).convertToBlob({ type: 'image/png' })
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), width, height, downscaled: capped < wanted - 1e-9, limit }
+    return {
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+      width,
+      height,
+      downscaled: capped < wanted - 1e-9,
+      limit
+    }
   } finally {
     r.dispose()
   }
