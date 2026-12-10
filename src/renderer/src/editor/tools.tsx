@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ModelInfo } from '@shared/models'
+import { sizeText } from './aiParts'
 import {
   outputToSource,
   type EditParams,
@@ -10,13 +12,14 @@ import { pickSource } from './retouch'
 import { StickerPicker } from './StickerPicker'
 import { ACCESSORIES, artUrl } from './accessories'
 
-export type Tool = 'spot' | 'eye' | 'lighten' | 'darken' | Mark['type']
+export type Tool = 'spot' | 'eye' | 'lighten' | 'darken' | 'erase' | Mark['type']
 const COLORS = ['#ff3b30', '#ffcc00', '#34c759', '#0a84ff', '#ffffff', '#000000']
 const RETOUCH: [Tool, string, string][] = [
   ['spot', 'Spot', 'Click a spot to remove it'],
   ['eye', 'Red-eye', 'Click a red pupil'],
   ['lighten', 'Lighten', 'Paint over what should be brighter'],
-  ['darken', 'Darken', 'Paint over what should be darker']
+  ['darken', 'Darken', 'Paint over what should be darker'],
+  ['erase', 'Erase', 'Paint over something to remove it']
 ]
 const MARKUP: [Tool, string, string][] = [
   ['arrow', 'Arrow', 'Drag from start to tip'],
@@ -26,7 +29,7 @@ const MARKUP: [Tool, string, string][] = [
   ['draw', 'Pen', 'Draw on the photo']
 ]
 const DRAGGED: Tool[] = ['arrow', 'box', 'hide']
-const ROUND: Tool[] = ['spot', 'eye', 'lighten', 'darken']
+const ROUND: Tool[] = ['spot', 'eye', 'lighten', 'darken', 'erase']
 const NAMES: Record<Mark['type'], string> = {
   arrow: 'Arrow',
   box: 'Box',
@@ -55,22 +58,48 @@ export function ToolPanel(props: {
   onFaceFun(id: string): void
   /** The accessory whose faces are being looked for. */
   finding: string | null
+  /** The erase model (null when the catalog has none), and the erasures whose patch is being made. */
+  eraseModel: ModelInfo | null
+  erasing: Set<string>
 }): React.JSX.Element {
   const { state, params } = props
   const pick = (t: Tool): void => props.onState({ ...state, tool: state.tool === t ? null : t })
+  const em = props.eraseModel
+  const eraseBadge =
+    !em || em.state.kind === 'ready'
+      ? null
+      : em.state.kind === 'downloading'
+        ? `${Math.round(em.state.fraction * 100)} %`
+        : `↓ ${sizeText(em.entry.bytes)}`
   const buttons = (list: [Tool, string, string][]): React.JSX.Element => (
-    <div className="presets">
-      {list.map(([t, label, hint]) => (
-        <button
-          key={t}
-          className={state.tool === t ? 'on' : ''}
-          title={hint}
-          onClick={() => pick(t)}
-          data-testid={`tool-${t}`}
-        >
-          {label}
-        </button>
-      ))}
+    <div className="presets ai-parts">
+      {list
+        .filter(([t]) => t !== 'erase' || em)
+        .map(([t, label, hint]) => (
+          <button
+            key={t}
+            className={state.tool === t ? 'on' : ''}
+            title={
+              t === 'erase' && em && em.state.kind !== 'ready'
+                ? `Needs ${em.entry.name} (${sizeText(em.entry.bytes)}, ${em.entry.licence}): click to download`
+                : hint
+            }
+            onClick={() => {
+              if (
+                t === 'erase' &&
+                em &&
+                em.state.kind !== 'ready' &&
+                em.state.kind !== 'downloading'
+              )
+                void window.picx.addModel(em.entry.id)
+              pick(t)
+            }}
+            data-testid={`tool-${t}`}
+          >
+            {label}
+            {t === 'erase' && eraseBadge && <span className="badge">{eraseBadge}</span>}
+          </button>
+        ))}
     </div>
   )
   const hint = [...RETOUCH, ...MARKUP].find(([t]) => t === state.tool)?.[2]
@@ -89,7 +118,8 @@ export function ToolPanel(props: {
       />
     </label>
   )
-  const retouched = params.spots.length + params.eyes.length + params.strokes.length
+  const retouched =
+    params.spots.length + params.eyes.length + params.strokes.length + params.erasures.length
   return (
     <>
       {props.part === 'retouch' && (
@@ -102,10 +132,39 @@ export function ToolPanel(props: {
               {sizeSlider}
             </>
           )}
+          {params.erasures.length > 0 && (
+            <div className="presets">
+              {params.erasures.map((e, i) => (
+                <button
+                  key={e.id}
+                  className="ghost small"
+                  title="Put it back"
+                  data-testid="erasure"
+                  onClick={() =>
+                    props.onChange({
+                      ...params,
+                      erasures: params.erasures.filter((x) => x.id !== e.id)
+                    })
+                  }
+                >
+                  {props.erasing.has(e.id) ? (
+                    <span className="area-finding" data-testid="erasing">
+                      Erasing…
+                    </span>
+                  ) : (
+                    `Erased ${i + 1}`
+                  )}{' '}
+                  ✕
+                </button>
+              ))}
+            </div>
+          )}
           {retouched > 0 && (
             <button
               className="ghost"
-              onClick={() => props.onChange({ ...params, spots: [], eyes: [], strokes: [] })}
+              onClick={() =>
+                props.onChange({ ...params, spots: [], eyes: [], strokes: [], erasures: [] })
+              }
             >
               Remove all retouching
             </button>
@@ -198,6 +257,8 @@ export function ToolOverlay(props: {
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
   const [drag, setDrag] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [typing, setTyping] = useState<{ x: number; y: number; text: string } | null>(null)
+  /** The erase brush's stroke while it is painted, on screen. */
+  const [trail, setTrail] = useState<{ pts: { x: number; y: number }[]; r: number } | null>(null)
   useEffect(() => {
     setTyping(null)
     setDrag(null)
@@ -308,6 +369,36 @@ export function ToolOverlay(props: {
       )
       return
     }
+    if (state.tool === 'erase') {
+      // one erasure per stroke: shown as it's painted, filled in by the erase model when let go
+      const pts: [number, number][] = [[x, y]]
+      const screen = [p0]
+      let last = p0
+      setTrail({ pts: [p0], r })
+      track(
+        (ev) => {
+          const q = at(ev)
+          setCursor(q)
+          if (Math.hypot(q.x - last.x, q.y - last.y) < 3 || pts.length >= 3000) return
+          last = q
+          pts.push(src(q))
+          screen.push(q)
+          setTrail({ pts: [...screen], r })
+        },
+        () => {
+          setTrail(null)
+          const id = `e${e.timeStamp.toString(36).replace('.', '')}${pts.length}`
+          props.onChange({
+            ...latest.current,
+            erasures: [...latest.current.erasures, { id, strokes: [{ pts, r, amount: 1 }] }].slice(
+              -50
+            )
+          })
+          props.onCommit()
+        }
+      )
+      return
+    }
     // a brush: one stroke, seen as it's painted
     const key = `stroke-${Date.now()}`
     const before = params.strokes
@@ -356,6 +447,15 @@ export function ToolOverlay(props: {
           className="brush-ring"
           style={{ left: cursor.x - d / 2, top: cursor.y - d / 2, width: d, height: d }}
         />
+      )}
+      {trail && (
+        <svg width="100%" height="100%">
+          <polyline
+            className="erase-trail"
+            points={trail.pts.map((q) => `${q.x},${q.y}`).join(' ')}
+            strokeWidth={trail.r * 2 * props.unit}
+          />
+        </svg>
       )}
       {drag && (
         <svg width="100%" height="100%">

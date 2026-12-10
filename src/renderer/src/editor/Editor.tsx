@@ -39,6 +39,16 @@ import type { BrushState } from './areas'
 import { CurvesEditor } from './CurvesEditor'
 import { HueMixer, RangeSlider } from './HueMixer'
 import { loadStyled, styleTarget } from './styled'
+import {
+  loadColorized,
+  loadErasure,
+  loadErasures,
+  loadMask,
+  loadMasks,
+  maskKey,
+  type Patch
+} from './aiResults'
+import { sizeText } from './aiParts'
 import { StylesPanel } from './StylesPanel'
 import { useStyleModels } from './useStyleModels'
 import { isBuiltinStyle } from '@shared/models'
@@ -100,6 +110,16 @@ export async function loadBitmap(src: string, max: number): Promise<ImageBitmap>
 }
 
 /** `target`: the photo, as picx://styled/ names it (styleTarget); needed to draw an AI style. */
+/** A picture with transparent parts, on white (JPEG has no transparency; black would be the default). */
+function onWhite(c: OffscreenCanvas): OffscreenCanvas {
+  const out = new OffscreenCanvas(c.width, c.height)
+  const g = out.getContext('2d')!
+  g.fillStyle = '#ffffff'
+  g.fillRect(0, 0, out.width, out.height)
+  g.drawImage(c, 0, 0)
+  return out
+}
+
 export async function renderToJpeg(
   source: ImageBitmap,
   p: EditParams,
@@ -108,6 +128,9 @@ export async function renderToJpeg(
   quality = 0.9
 ): Promise<Uint8Array> {
   const styled = await loadStyled(target, p.style)
+  const masks = await loadMasks(target, p)
+  const erased = await loadErasures(target, p)
+  const colour = await loadColorized(target, p)
   const out = outputSize(source.width, source.height, p)
   const s = Math.min(1, maxSide / Math.max(out.w, out.h))
   const canvas = new OffscreenCanvas(1, 1)
@@ -115,11 +138,14 @@ export async function renderToJpeg(
   try {
     r.setSource(source, source.width, source.height)
     if (styled && 'image' in styled) r.setStyled(styled.image)
+    for (const [area, img] of masks) r.setAreaMask(area, img)
+    for (const [e, patch] of erased) r.setErasure(e, patch)
+    if (colour && 'image' in colour) r.setColorized(colour.image)
     const w = Math.max(1, Math.round(out.w * s))
     const h = Math.max(1, Math.round(out.h * s))
     r.render(p, w, h)
     r.verifyOutput(w, h)
-    const blob = await (
+    const blob = await onWhite(
       await withMarks(canvas, p, source.width, source.height)
     ).convertToBlob({
       type: 'image/jpeg',
@@ -129,6 +155,9 @@ export async function renderToJpeg(
   } finally {
     r.dispose()
     if (styled && 'image' in styled) styled.image.close()
+    for (const img of masks.values()) img.close()
+    for (const x of erased.values()) x.image.close()
+    if (colour && 'image' in colour) colour.image.close()
   }
 }
 
@@ -256,6 +285,9 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       })
       if (source.current) r.setSource(source.current, source.current.width, source.current.height)
       if (styled.current.image) r.setStyled(styled.current.image)
+      for (const [id, m] of aiMasks.current) if (m.image) r.setAreaMask(id, m.image)
+      for (const [id, m] of patches.current) if (m.patch) r.setErasure(id, m.patch)
+      if (colorized.current.image) r.setColorized(colorized.current.image)
       renderer.current = r
       setLost(false)
       bump((n) => n + 1)
@@ -299,6 +331,154 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleKey, styleTo])
   useEffect(() => () => styled.current.image?.close(), [])
+
+  // AI areas: each one's mask, made by the engine the first time (seconds); kept by area id.
+  const aiMasks = useRef(new Map<string, { key: string; image: ImageBitmap | null }>())
+  const [aiState, setAiState] = useState<Record<string, 'finding' | 'missing' | 'error'>>({})
+  const readyModel = (id: string): boolean =>
+    models.some((m) => m.entry.id === id && m.state.kind === 'ready')
+  const aiKey = params.areas
+    .filter((a) => a.kind === 'ai' && a.ai)
+    .map((a) => `${a.id}:${maskKey(a)}:${readyModel(a.ai!.model)}`)
+    .join(',')
+  useEffect(() => {
+    const live = new Set<string>()
+    const set = (id: string, v: 'finding' | 'missing' | 'error' | null): void =>
+      setAiState((s) => {
+        const next = { ...s }
+        if (v) next[id] = v
+        else delete next[id]
+        return next
+      })
+    for (const part of aiKey ? aiKey.split(',') : []) {
+      const id = part.slice(0, part.indexOf(':'))
+      const key = part.slice(id.length + 1)
+      live.add(id)
+      const had = aiMasks.current.get(id)
+      if (had?.key === key) continue
+      had?.image?.close()
+      aiMasks.current.set(id, { key, image: null })
+      renderer.current?.setAreaMask(id, null)
+      const area = params.areas.find((a) => a.id === id)
+      if (!area || !styleTo) continue
+      set(id, 'finding')
+      void loadMask(styleTo, area).then((r) => {
+        const now = aiMasks.current.get(id)
+        if (now?.key !== key) {
+          if ('image' in r) r.image.close()
+          return
+        }
+        if ('image' in r) {
+          now.image = r.image
+          renderer.current?.setAreaMask(id, r.image)
+          set(id, null)
+          bump((n) => n + 1)
+        } else if ('missing' in r) set(id, 'missing')
+        else {
+          set(id, 'error')
+          showNote('This part couldn’t be found on this photo')
+        }
+      })
+    }
+    for (const [id, m] of aiMasks.current)
+      if (!live.has(id)) {
+        m.image?.close()
+        aiMasks.current.delete(id)
+        renderer.current?.setAreaMask(id, null)
+        set(id, null)
+      }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiKey, styleTo])
+  useEffect(() => () => aiMasks.current.forEach((m) => m.image?.close()), [])
+
+  // Erasures: each one's patch, made by the engine the first time (seconds); kept by erasure id.
+  const patches = useRef(
+    new Map<string, { key: string; image: ImageBitmap | null; patch?: Patch }>()
+  )
+  const [erasing, setErasing] = useState<Set<string>>(new Set())
+  const eraseReady = models.some((m) => m.entry.use === 'erase' && m.state.kind === 'ready')
+  const eraseKey = params.erasures.map((e) => `${e.id}:${eraseReady}`).join(',')
+  useEffect(() => {
+    const live = new Set<string>()
+    const mark = (id: string, on: boolean): void =>
+      setErasing((s) => {
+        const next = new Set(s)
+        if (on) next.add(id)
+        else next.delete(id)
+        return next
+      })
+    for (const e of params.erasures) {
+      const key = `${e.id}:${eraseReady}`
+      live.add(e.id)
+      const had = patches.current.get(e.id)
+      if (had?.key === key) continue
+      had?.image?.close()
+      patches.current.set(e.id, { key, image: null })
+      renderer.current?.setErasure(e.id, null)
+      if (!styleTo || !eraseReady) continue
+      mark(e.id, true)
+      void loadErasure(styleTo, e).then((r) => {
+        const now = patches.current.get(e.id)
+        mark(e.id, false)
+        if (now?.key !== key) {
+          if ('image' in r) r.image.close()
+          return
+        }
+        if ('image' in r) {
+          now.image = r.image
+          now.patch = r
+          renderer.current?.setErasure(e.id, r)
+          bump((n) => n + 1)
+        } else showNote('This couldn’t be erased')
+      })
+    }
+    for (const [id, m] of patches.current)
+      if (!live.has(id)) {
+        m.image?.close()
+        patches.current.delete(id)
+        renderer.current?.setErasure(id, null)
+        mark(id, false)
+      }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eraseKey, styleTo])
+  useEffect(() => () => patches.current.forEach((m) => m.image?.close()), [])
+
+  // Colourise: the photo as the colourise model coloured it (made the first time, seconds).
+  const colorModel =
+    models.find(
+      (m) => m.listed && m.supported && m.entry.use === 'colorize' && m.state.kind === 'ready'
+    ) ??
+    models.find((m) => m.listed && m.supported && m.entry.use === 'colorize') ??
+    null
+  const colorKey =
+    params.colorize > 0 && colorModel?.state.kind === 'ready' ? colorModel.entry.id : ''
+  const colorized = useRef<{ key: string; image: ImageBitmap | null }>({ key: '', image: null })
+  useEffect(() => {
+    if (colorized.current.key === colorKey) return
+    colorized.current.image?.close()
+    colorized.current = { key: colorKey, image: null }
+    renderer.current?.setColorized(null)
+    bump((n) => n + 1)
+    if (!colorKey) return
+    let alive = true
+    void loadColorized(styleTo, { ...params, colorize: 1 }).then((r) => {
+      if (!r) return
+      if (!alive || colorized.current.key !== colorKey) {
+        if ('image' in r) r.image.close()
+        return
+      }
+      if ('image' in r) {
+        colorized.current.image = r.image
+        renderer.current?.setColorized(r.image)
+        bump((n) => n + 1)
+      } else showNote('This photo couldn’t be colourised')
+    })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colorKey, styleTo])
+  useEffect(() => () => colorized.current.image?.close(), [])
 
   useLayoutEffect(() => {
     const el = stage.current
@@ -545,7 +725,10 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
           {error ? (
             <div className="viewer-msg">{error}</div>
           ) : (
-            <div className="canvas-wrap" style={{ width: cssW, height: cssH }}>
+            <div
+              className={`canvas-wrap ${shown.areas.some((a) => !a.hidden && a.replace?.color === 'transparent') ? 'see-through' : ''}`}
+              style={{ width: cssW, height: cssH }}
+            >
               <canvas
                 key={canvasKey}
                 ref={canvas}
@@ -610,6 +793,26 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                 />
               )}
               {before && <span className="before-tag">Before</span>}
+              {(() => {
+                // AI areas whose model is gone: drawn with their brush only, until it is downloaded again
+                const a = params.areas.find((x) => aiState[x.id] === 'missing' && x.ai)
+                if (!a?.ai) return null
+                const m = models.find((x) => x.entry.id === a.ai!.model)
+                return (
+                  <div className="style-missing" role="status" data-testid="area-model-missing">
+                    {`${a.name}: ${m?.entry.name ?? a.ai.model} isn’t downloaded`}
+                    {m?.listed && (
+                      <button
+                        className="primary small"
+                        onClick={() => void window.picx.addModel(m.entry.id)}
+                        disabled={m.state.kind === 'downloading'}
+                      >
+                        Download
+                      </button>
+                    )}
+                  </div>
+                )
+              })()}
               {aiStyle && styleMissing === styleKey && (
                 <div className="style-missing" role="status">
                   {`${models.find((m) => m.entry.id === aiStyle.id)?.entry.name ?? 'This style'} isn’t downloaded`}
@@ -740,6 +943,34 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                 />
               </Section>
               <Section id="effects" title="Effects" open={false}>
+                {colorModel &&
+                  (colorModel.state.kind === 'ready' ? (
+                    <Slider
+                      name="colorize"
+                      label="Colourise"
+                      value={params.colorize}
+                      onChange={(v) => apply({ ...params, colorize: v, preset: null }, 'colorize')}
+                      onCommit={commit}
+                    />
+                  ) : (
+                    <div className="slider-row-note">
+                      <span className="muted">Colourise a black-and-white photo</span>
+                      <button
+                        className="ghost small ai-parts"
+                        data-testid="colorize-download"
+                        disabled={colorModel.state.kind === 'downloading'}
+                        title={`Needs ${colorModel.entry.name} (${sizeText(colorModel.entry.bytes)}, ${colorModel.entry.licence})`}
+                        onClick={() => void window.picx.addModel(colorModel.entry.id)}
+                      >
+                        Download
+                        <span className="badge">
+                          {colorModel.state.kind === 'downloading'
+                            ? `${Math.round(colorModel.state.fraction * 100)} %`
+                            : `↓ ${sizeText(colorModel.entry.bytes)}`}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
                 <RangeSlider
                   label="Grain"
                   min={0}
@@ -827,6 +1058,8 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
               onShowOverlay={setShowArea}
               onChange={apply}
               onCommit={commit}
+              models={models}
+              aiState={aiState}
             />
           )}
           {tab === 'styles' && (
@@ -941,6 +1174,15 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
               onAddSticker={addSticker}
               onFaceFun={faceFun}
               finding={finding}
+              eraseModel={
+                models.find(
+                  (m) =>
+                    m.listed && m.supported && m.entry.use === 'erase' && m.state.kind === 'ready'
+                ) ??
+                models.find((m) => m.listed && m.supported && m.entry.use === 'erase') ??
+                null
+              }
+              erasing={erasing}
             />
           )}
         </aside>

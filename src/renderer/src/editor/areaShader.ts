@@ -7,9 +7,16 @@ export const AREA_FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D u_prev;
 uniform sampler2D u_strokes; // red: added by the brush, green: taken away
+uniform sampler2D u_aiMask;  // an AI area: where its parts are (red), on the original photo
+uniform bool u_hasAi;        // false while the mask is not there (being made, or its model is missing)
+uniform vec4 u_recolor;      // the colour to move toward, and how far (0–1)
+uniform sampler2D u_blurred; // the picture so far, blurred (read like u_prev)
+uniform bool u_hasBlur;
+uniform int u_replaceMode;   // 0 none, 1 a colour, 2 transparent
+uniform vec3 u_replace;
 uniform sampler2D u_low;     // the photo, small and blurred (for clarity)
 uniform mat3 u_geom;
-uniform int u_kind;          // −1 copy, 0 gradient, 1 radial, 2 brush only
+uniform int u_kind;          // −1 copy, 0 gradient, 1 radial, 2 brush only, 3 AI
 uniform vec4 u_line;         // gradient: from (x1, y1) to (x2, y2), photo 0–1
 uniform vec4 u_ellipse;      // radial: centre, radii (fractions of the long side)
 uniform vec2 u_shape;        // radial: angle (radians), feather 0–1
@@ -53,21 +60,25 @@ float shape(vec2 uv) {
     float f = max(u_shape.y, 0.01);
     return 1.0 - smoothstep(1.0 - f, 1.0, r);
   }
+  if (u_kind == 3 && u_hasAi) return texture(u_aiMask, uv).r;
   return 0.0;
 }
 
 void main() {
-  vec3 c = texture(u_prev, vec2(v_uv.x, 1.0 - v_uv.y)).rgb;
-  if (u_kind < 0) { outColor = vec4(c, 1.0); return; }
+  vec2 here = vec2(v_uv.x, 1.0 - v_uv.y);
+  vec4 cp = texture(u_prev, here);
+  vec3 c = cp.rgb;
+  float alpha = cp.a;
+  if (u_kind < 0) { outColor = cp; return; }
   vec3 q = u_geom * vec3(v_uv, 1.0);
   vec2 uv = q.xy / q.z;
   float m = shape(uv);
   if (u_invert) m = 1.0 - m;
   vec2 brush = texture(u_strokes, uv).rg;
   m = clamp(max(m, brush.r) * (1.0 - brush.g), 0.0, 1.0);
-  if (m <= 0.0) { outColor = vec4(c, 1.0); return; }
+  if (m <= 0.0) { outColor = cp; return; }
 
-  vec3 a = c;
+  vec3 a = u_hasBlur ? texture(u_blurred, here).rgb : c;
   if (u_clarity != 0.0) {
     float l = dot(a, LUMA);
     float around = dot(texture(u_low, uv).rgb, LUMA);
@@ -83,7 +94,40 @@ void main() {
   if (u_contrast > 0.0) a = mix(a, a * a * (3.0 - 2.0 * a), u_contrast);
   else a = mix(a, 0.5 + (a - 0.5) * 0.5, -u_contrast);
   a = mix(vec3(dot(a, LUMA)), a, 1.0 + u_saturation);
+  if (u_recolor.a > 0.0) {
+    // the chosen colour at this pixel's own lightness, so folds and shading stay; kept in range by greying it
+    float l = clamp(dot(a, LUMA), 0.0, 1.0);
+    vec3 t = u_recolor.rgb;
+    vec3 rec = t * (l / max(dot(t, LUMA), 0.04));
+    float over = max(max(rec.r, rec.g), rec.b);
+    if (over > 1.0) rec = mix(vec3(l), rec, (1.0 - l) / max(over - l, 1e-4));
+    a = mix(a, rec, u_recolor.a);
+  }
+  if (u_replaceMode == 1) a = u_replace;
   vec3 o = mix(c, clamp(a, 0.0, 1.0), m);
   if (u_overlay) o = mix(o, vec3(1.0, 0.15, 0.1), 0.45 * m);
-  outColor = vec4(o, 1.0);
+  outColor = vec4(o, u_replaceMode == 2 && !u_overlay ? alpha * (1.0 - m) : alpha);
+}`
+
+
+/**
+ * One direction of a Gaussian blur (13 taps over ±2σ, u_step apart): from a picture stored like the area pass's
+ * (read at (x, 1 − y)) into another stored the same way.
+ */
+export const BLUR_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform vec2 u_step;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec2 t = vec2(v_uv.x, 1.0 - v_uv.y);
+  vec4 s = vec4(0.0);
+  float w = 0.0;
+  for (int i = -6; i <= 6; i++) {
+    float k = exp(-0.5 * float(i * i) / 9.0);
+    s += texture(u_src, t + u_step * float(i)) * k;
+    w += k;
+  }
+  outColor = s / w;
 }`

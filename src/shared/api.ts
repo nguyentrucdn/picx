@@ -1,9 +1,37 @@
 import type {
-  Album, AppSettings, ClipItem, DefaultViewer, UserPreset, QuickInfo, QuickState, Collection, AnalysisMode, UpdateState, AnalysisScope, AnalysisStatus, Decision, ExportFormat, Flag, Folder, GroupDetail, GroupSummary, MediaDetail,
-  MediaItem, MediaQuery, Person, PhoneRemoval, PhoneRemovalResult, PhoneStatus, PhoneSyncState, Strictness, TimelineBucket, TrashLogEntry, TrashResult
+  Album,
+  AppSettings,
+  ClipItem,
+  DefaultViewer,
+  UserPreset,
+  QuickInfo,
+  QuickState,
+  Collection,
+  AnalysisMode,
+  UpdateState,
+  AnalysisScope,
+  AnalysisStatus,
+  Decision,
+  ExportFormat,
+  Flag,
+  Folder,
+  GroupDetail,
+  GroupSummary,
+  MediaDetail,
+  MediaItem,
+  MediaQuery,
+  Person,
+  PhoneRemoval,
+  PhoneRemovalResult,
+  PhoneStatus,
+  PhoneSyncState,
+  Strictness,
+  TimelineBucket,
+  TrashLogEntry,
+  TrashResult
 } from './types'
 import type { VideoJob } from './videoEdits'
-import type { EditParams, FaceSpot } from './edits'
+import type { EditParams, FaceSpot, Stroke } from './edits'
 import type { ModelInfo } from './models'
 
 export interface LibraryStatus {
@@ -14,7 +42,8 @@ export interface LibraryStatus {
 
 /** Methods exposed to the renderer as window.picx (invoke-style, all async). */
 /** An entry of a right-click menu: a separator, or something to choose. */
-export type MenuEntry = { separator: true } | { id: string; label: string; enabled?: boolean; submenu?: MenuEntry[] }
+export type MenuEntry =
+  { separator: true } | { id: string; label: string; enabled?: boolean; submenu?: MenuEntry[] }
 
 export interface PicxInvokeApi {
   addFolder(): Promise<Folder | null>
@@ -61,7 +90,11 @@ export interface PicxInvokeApi {
   openExternal(id: number): Promise<void>
   revealInFolder(id: number): Promise<void>
   getStatus(): Promise<LibraryStatus>
-  listGroups(filter: { needsReview?: boolean }, offset: number, limit: number): Promise<GroupSummary[]>
+  listGroups(
+    filter: { needsReview?: boolean },
+    offset: number,
+    limit: number
+  ): Promise<GroupSummary[]>
   countGroups(filter: { needsReview?: boolean }): Promise<number>
   getGroup(id: number): Promise<GroupDetail | null>
   setDecision(ids: number[], decision: Decision | null): Promise<void>
@@ -79,7 +112,9 @@ export interface PicxInvokeApi {
   reportActivity(): Promise<void>
   rejectedIds(): Promise<number[]>
   /** derivativesReady: false when the edited thumb/preview must be re-rendered (e.g. the file changed). */
-  getEdits(id: number): Promise<{ params: EditParams; version: number; derivativesReady: boolean } | null>
+  getEdits(
+    id: number
+  ): Promise<{ params: EditParams; version: number; derivativesReady: boolean } | null>
   saveEdits(id: number, params: EditParams, previewJpeg: Uint8Array): Promise<number>
   revertEdits(id: number): Promise<void>
   /** The user's own editor presets. */
@@ -97,7 +132,11 @@ export interface PicxInvokeApi {
   /** Folder picker for exports; null when cancelled. */
   chooseExportFolder(): Promise<string | null>
   /** Write rendered PNG bytes as a new file (next to the original when dir is null). Never overwrites. */
-  exportImage(id: number, png: Uint8Array, opts: { format: ExportFormat; quality?: number; dir: string | null }): Promise<{ path: string }>
+  exportImage(
+    id: number,
+    png: Uint8Array,
+    opts: { format: ExportFormat; quality?: number; dir: string | null }
+  ): Promise<{ path: string }>
   /** Reveal a file this session exported. */
   revealExport(path: string): Promise<void>
   getSettings(): Promise<AppSettings>
@@ -117,7 +156,9 @@ export interface PicxInvokeApi {
   /** Photos "keep best, delete others" would move to the trash: in every group, or in one. */
   keepBestPlan(groupId?: number): Promise<{ groups: number; ids: number[] }>
   /** Linked files (Live Photo videos, RAW files, sidecars) that would go to the trash with these items. */
-  trashSummary(ids: number[]): Promise<{ live: number; raw: number; original: number; other: number }>
+  trashSummary(
+    ids: number[]
+  ): Promise<{ live: number; raw: number; original: number; other: number }>
   /** Index of a media item in a query's order, or −1. */
   mediaPosition(q: MediaQuery, id: number): Promise<number>
   /** Directories of a library folder that hold items, with direct counts. */
@@ -197,6 +238,15 @@ export interface PicxInvokeApi {
   openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
   /** The faces on a library photo (its id) or Clipboard picture (`clip-<id>`), for accessories; [] when none or unknown. */
   findFaces(target: string): Promise<FaceSpot[]>
+  /** Have the erase model fill in what these strokes cover; the patch is then at picx://erase/<target>/<hash>. */
+  makeErasure(
+    target: string,
+    strokes: Stroke[]
+  ): Promise<
+    { hash: string; box: { x: number; y: number; w: number; h: number } } | { missing: string }
+  >
+  /** A PNG enlarged 2 or 4 times by the downloaded enlarging model. */
+  enlargeImage(png: Uint8Array, scale: 2 | 4): Promise<Uint8Array>
   /** Save it and have Send to phone send it; 'off' (nothing done) while Send to phone is off. */
   clipSend(id: string): Promise<'waiting' | 'off'>
   /** A photo as a JPEG to print, as shown: turned this many quarters, or a library photo's original. */
@@ -229,25 +279,141 @@ export interface PicxEventsApi {
 export type PicxApi = PicxInvokeApi & PicxEventsApi
 
 export const INVOKE_METHODS = [
-  'addFolder', 'addFolderPath', 'removeFolder', 'listFolders', 'queryMedia', 'countMedia', 'timeline', 'getMedia',
-  'setRating', 'setFlag', 'listCameras', 'listAlbums', 'createAlbum', 'renameAlbum', 'deleteAlbum', 'addToAlbum',
-  'removeFromAlbum', 'trash', 'listTrashLog', 'openExternal', 'revealInFolder', 'getStatus', 'listGroups', 'countGroups',
-  'getGroup', 'setDecision', 'groupTogether', 'removeFromGroup', 'ungroup', 'resetGroup', 'getStrictness',
-  'setStrictness', 'analyze', 'pauseAnalysis', 'resumeAnalysis', 'cancelAnalysis', 'getAnalysisStatus',
-  'reportActivity', 'rejectedIds', 'getEdits', 'saveEdits', 'revertEdits',
-  'chooseExportFolder', 'exportImage', 'revealExport',
-  'getSettings', 'updateSettings', 'openCrashFolder', 'appInfo',
-  'cacheUsage', 'cleanCache', 'countMissing', 'removeMissing',
-  'getUpdateStatus', 'checkForUpdates', 'downloadUpdate', 'installUpdate', 'openReleasePage',
-  'keepBestPlan', 'trashSummary', 'mediaPosition', 'listDirs', 'locateMedia', 'openFolder',
-  'phoneStatus', 'setPhoneArchive', 'copyAgain', 'phoneRemovals', 'removeFromPhone', 'searchContent',
-  'phoneSync', 'setPhoneSync', 'setPhoneSyncFolder', 'phoneSyncExisting', 'phoneSyncNewCode', 'phoneSyncRendered',
-  'listCollections', 'saveSearch', 'renameCollection', 'setCollectionHidden', 'deleteCollection', 'excludeFromCollection',
-  'putBackInCollection', 'refreshCollections',
-  'listPeople', 'namePerson', 'mergePeople', 'setPersonHidden', 'excludeFromPerson', 'putBackInPerson', 'setFindPeople',
-  'takeShowMedia', 'quickState', 'quickReveal', 'quickOpenElsewhere', 'quickAddFolder', 'quickCopy', 'quickInfo', 'quickTrashPlan', 'quickTrash',
-  'copyMedia', 'copyPng', 'copyFiles', 'prepareCopy', 'popupMenu', 'clipItems', 'clipRemove', 'clipClear', 'clipCopy', 'clipSave', 'clipSend', 'clipSaveEdits', 'quickPrintable', 'printable', 'quickShare', 'shareMedia', 'listPresets', 'savePresets', 'canEditVideo', 'saveVideo', 'chooseMusic', 'cancelVideo', 'saveFrame', 'openLibrary', 'defaultViewer',
-  'listModels', 'refreshModels', 'addModel', 'removeModel', 'modelUsage', 'pickStylePicture', 'openModelLink', 'findFaces'
+  'addFolder',
+  'addFolderPath',
+  'removeFolder',
+  'listFolders',
+  'queryMedia',
+  'countMedia',
+  'timeline',
+  'getMedia',
+  'setRating',
+  'setFlag',
+  'listCameras',
+  'listAlbums',
+  'createAlbum',
+  'renameAlbum',
+  'deleteAlbum',
+  'addToAlbum',
+  'removeFromAlbum',
+  'trash',
+  'listTrashLog',
+  'openExternal',
+  'revealInFolder',
+  'getStatus',
+  'listGroups',
+  'countGroups',
+  'getGroup',
+  'setDecision',
+  'groupTogether',
+  'removeFromGroup',
+  'ungroup',
+  'resetGroup',
+  'getStrictness',
+  'setStrictness',
+  'analyze',
+  'pauseAnalysis',
+  'resumeAnalysis',
+  'cancelAnalysis',
+  'getAnalysisStatus',
+  'reportActivity',
+  'rejectedIds',
+  'getEdits',
+  'saveEdits',
+  'revertEdits',
+  'chooseExportFolder',
+  'exportImage',
+  'revealExport',
+  'getSettings',
+  'updateSettings',
+  'openCrashFolder',
+  'appInfo',
+  'cacheUsage',
+  'cleanCache',
+  'countMissing',
+  'removeMissing',
+  'getUpdateStatus',
+  'checkForUpdates',
+  'downloadUpdate',
+  'installUpdate',
+  'openReleasePage',
+  'keepBestPlan',
+  'trashSummary',
+  'mediaPosition',
+  'listDirs',
+  'locateMedia',
+  'openFolder',
+  'phoneStatus',
+  'setPhoneArchive',
+  'copyAgain',
+  'phoneRemovals',
+  'removeFromPhone',
+  'searchContent',
+  'phoneSync',
+  'setPhoneSync',
+  'setPhoneSyncFolder',
+  'phoneSyncExisting',
+  'phoneSyncNewCode',
+  'phoneSyncRendered',
+  'listCollections',
+  'saveSearch',
+  'renameCollection',
+  'setCollectionHidden',
+  'deleteCollection',
+  'excludeFromCollection',
+  'putBackInCollection',
+  'refreshCollections',
+  'listPeople',
+  'namePerson',
+  'mergePeople',
+  'setPersonHidden',
+  'excludeFromPerson',
+  'putBackInPerson',
+  'setFindPeople',
+  'takeShowMedia',
+  'quickState',
+  'quickReveal',
+  'quickOpenElsewhere',
+  'quickAddFolder',
+  'quickCopy',
+  'quickInfo',
+  'quickTrashPlan',
+  'quickTrash',
+  'copyMedia',
+  'copyPng',
+  'copyFiles',
+  'prepareCopy',
+  'popupMenu',
+  'clipItems',
+  'clipRemove',
+  'clipClear',
+  'clipCopy',
+  'clipSave',
+  'clipSend',
+  'clipSaveEdits',
+  'quickPrintable',
+  'printable',
+  'quickShare',
+  'shareMedia',
+  'listPresets',
+  'savePresets',
+  'canEditVideo',
+  'saveVideo',
+  'chooseMusic',
+  'cancelVideo',
+  'saveFrame',
+  'openLibrary',
+  'defaultViewer',
+  'listModels',
+  'refreshModels',
+  'addModel',
+  'removeModel',
+  'modelUsage',
+  'pickStylePicture',
+  'openModelLink',
+  'findFaces',
+  'makeErasure',
+  'enlargeImage'
 ] as const satisfies readonly (keyof PicxInvokeApi)[]
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]

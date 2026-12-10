@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-11",
+  "updated": "2026-12-12",
   "models": [
     {
       "id": "anime-hayao",
@@ -474,6 +474,337 @@
         }
       },
       "note": "Copies the look of any picture you choose"
+    },
+    {
+      "id": "parts-subject",
+      "group": "Finding parts",
+      "name": "Subject and background",
+      "use": "mask",
+      "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+      "bytes": 114538221,
+      "sha256": "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+      "licence": "MIT",
+      "licenceUrl": "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
+      "sourceUrl": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX",
+      "sample": "parts-subject.jpg",
+      "note": "BiRefNet lite. About 10 seconds a photo.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "norm": "imagenet",
+        "multiple": 32,
+        "fixed": [
+          1024,
+          1024
+        ],
+        "maxSide": 1024,
+        "output": "alpha",
+        "sigmoid": true
+      },
+      "parts": [
+        {
+          "id": "subject",
+          "name": "Subject",
+          "classes": [
+            1
+          ]
+        },
+        {
+          "id": "background",
+          "name": "Background",
+          "classes": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parts-scene",
+      "group": "Finding parts",
+      "name": "Sky and scenery",
+      "use": "mask",
+      "url": "https://huggingface.co/Xenova/segformer-b2-finetuned-ade-512-512/resolve/df795789e70f4089c8658907679c6fd2367c89a5/onnx/model.onnx",
+      "bytes": 110445327,
+      "sha256": "819c15e6af8c4de3359c1de7ab0a17d0dde495df1d16f8908a7163f8038e0fa0",
+      "licence": "Non-commercial (NVIDIA)",
+      "licenceUrl": "https://github.com/NVlabs/SegFormer/blob/master/LICENSE",
+      "sourceUrl": "https://huggingface.co/nvidia/segformer-b2-finetuned-ade-512-512",
+      "sample": "parts-scene.jpg",
+      "note": "SegFormer B2, trained on ADE20K.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "norm": "imagenet",
+        "multiple": 32,
+        "fixed": null,
+        "maxSide": 512,
+        "output": "classes"
+      },
+      "parts": [
+        {
+          "id": "sky",
+          "name": "Sky",
+          "classes": [
+            2
+          ]
+        },
+        {
+          "id": "people",
+          "name": "People",
+          "classes": [
+            12
+          ]
+        },
+        {
+          "id": "trees",
+          "name": "Trees and plants",
+          "classes": [
+            4,
+            17,
+            66,
+            72
+          ]
+        },
+        {
+          "id": "water",
+          "name": "Water",
+          "classes": [
+            21,
+            26,
+            60,
+            109,
+            113,
+            128
+          ]
+        },
+        {
+          "id": "buildings",
+          "name": "Buildings",
+          "classes": [
+            1,
+            25,
+            48,
+            79,
+            84
+          ]
+        },
+        {
+          "id": "mountains",
+          "name": "Mountains",
+          "classes": [
+            16,
+            34,
+            68
+          ]
+        },
+        {
+          "id": "ground",
+          "name": "Ground",
+          "classes": [
+            9,
+            13,
+            29,
+            46,
+            91,
+            94
+          ]
+        },
+        {
+          "id": "road",
+          "name": "Roads and paths",
+          "classes": [
+            6,
+            11,
+            52,
+            54
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parts-clothes",
+      "group": "Finding parts",
+      "name": "Clothes, hair and skin",
+      "use": "mask",
+      "url": "https://huggingface.co/Xenova/segformer_b2_clothes/resolve/cb6ac44e641faa309f29561c1afe08d87ef52631/onnx/model.onnx",
+      "bytes": 110039291,
+      "sha256": "12aee5578c95cd43706062d9a37e7359b320c147c92c437681c730a580716ef4",
+      "licence": "Non-commercial (NVIDIA)",
+      "licenceUrl": "https://github.com/NVlabs/SegFormer/blob/master/LICENSE",
+      "sourceUrl": "https://huggingface.co/mattmdjaga/segformer_b2_clothes",
+      "sample": "parts-clothes.jpg",
+      "note": "SegFormer B2, trained on clothes.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "norm": "imagenet",
+        "multiple": 32,
+        "fixed": null,
+        "maxSide": 512,
+        "output": "classes"
+      },
+      "parts": [
+        {
+          "id": "hair",
+          "name": "Hair",
+          "classes": [
+            2
+          ]
+        },
+        {
+          "id": "skin",
+          "name": "Skin",
+          "classes": [
+            11,
+            12,
+            13,
+            14,
+            15
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top",
+          "classes": [
+            4
+          ]
+        },
+        {
+          "id": "trousers",
+          "name": "Trousers",
+          "classes": [
+            6
+          ]
+        },
+        {
+          "id": "skirt",
+          "name": "Skirt",
+          "classes": [
+            5
+          ]
+        },
+        {
+          "id": "dress",
+          "name": "Dress",
+          "classes": [
+            7
+          ]
+        },
+        {
+          "id": "hat",
+          "name": "Hat",
+          "classes": [
+            1
+          ]
+        },
+        {
+          "id": "scarf",
+          "name": "Scarf",
+          "classes": [
+            17
+          ]
+        },
+        {
+          "id": "bag",
+          "name": "Bag",
+          "classes": [
+            16
+          ]
+        },
+        {
+          "id": "shoes",
+          "name": "Shoes",
+          "classes": [
+            9,
+            10
+          ]
+        },
+        {
+          "id": "belt",
+          "name": "Belt",
+          "classes": [
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "id": "erase-lama",
+      "group": "Tools",
+      "name": "Erase",
+      "use": "erase",
+      "url": "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx",
+      "bytes": 208044816,
+      "sha256": "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://github.com/advimman/lama/blob/main/LICENSE",
+      "sourceUrl": "https://huggingface.co/Carve/LaMa-ONNX",
+      "sample": "erase-lama.jpg",
+      "note": "LaMa.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "outRange": "0..255",
+        "channels": "rgb",
+        "multiple": 8,
+        "fixed": [
+          512,
+          512
+        ],
+        "maxSide": 512
+      }
+    },
+    {
+      "id": "colorize-ddcolor-tiny",
+      "group": "Tools",
+      "name": "Colourise",
+      "use": "colorize",
+      "url": "https://github.com/nguyentrucdn/picx/releases/download/models-v1/colorize-ddcolor-tiny.onnx",
+      "bytes": 270255114,
+      "sha256": "dc2811ea336ebdba4d2c117bd638213c850377bf21eda59c7c6ef6ba264f6f1b",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://github.com/piddnad/DDColor/blob/master/LICENSE",
+      "sourceUrl": "https://github.com/piddnad/DDColor",
+      "sample": "colorize-ddcolor-tiny.jpg",
+      "note": "DDColor tiny.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "multiple": 32,
+        "fixed": [
+          512,
+          512
+        ],
+        "maxSide": 512,
+        "output": "ab"
+      }
+    },
+    {
+      "id": "enlarge-realesr-x4",
+      "group": "Tools",
+      "name": "Enlarge",
+      "use": "upscale",
+      "url": "https://github.com/nguyentrucdn/picx/releases/download/models-v1/enlarge-realesr-general-x4v3.onnx",
+      "bytes": 4866374,
+      "sha256": "7b7b29f9d976893e0ce8fc957e02cbfd6596b5877c8a8b38a87e61ab66ce0d61",
+      "licence": "BSD-3-Clause",
+      "licenceUrl": "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+      "sourceUrl": "https://github.com/xinntao/Real-ESRGAN",
+      "sample": "enlarge-realesr-x4.jpg",
+      "note": "Real-ESRGAN general x4v3.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "multiple": 1,
+        "fixed": null,
+        "maxSide": 4096,
+        "scale": 4
+      }
     }
   ]
 }

@@ -4,6 +4,17 @@ import { Confirm } from './Confirm'
 
 const mb = (bytes: number): string => `${(bytes / 1024 ** 2).toFixed(1)} MB`
 
+/** What the models do, in the order shown. */
+const SECTIONS: { title: string; uses: ModelInfo['entry']['use'][]; about: string }[] = [
+  { title: 'Styles', uses: ['style'], about: 'Looks for the photo editor’s Styles tab.' },
+  {
+    title: 'Finding parts',
+    uses: ['mask'],
+    about: 'Find the subject, sky, hair, clothes… for the Areas tab.'
+  },
+  { title: 'Tools', uses: ['erase', 'colorize', 'upscale'], about: 'Erase, colourise and enlarge.' }
+]
+
 /** Settings › AI models: the catalog's models, grouped; tick to download, untick to delete. */
 export function ModelsSettings(): React.JSX.Element {
   const [models, setModels] = useState<ModelInfo[] | null>(null)
@@ -23,33 +34,43 @@ export function ModelsSettings(): React.JSX.Element {
   const total = (models ?? [])
     .filter((m) => m.state.kind === 'ready')
     .reduce((n, m) => n + m.entry.bytes, 0)
-  const groups = [...new Set((models ?? []).map((m) => m.entry.group))]
 
   return (
     <section className="models">
       <h2>AI models</h2>
       <p className="muted">
-        Styles for the photo editor. These run on this computer. Your photos never leave it. Some
-        are free for non-commercial use only, as their licence says.
+        Styles and tools for the photo editor. These run on this computer. Your photos never leave
+        it. Some are free for non-commercial use only, as their licence says.
       </p>
       <p className="muted" data-testid="models-total">
         Downloaded: {mb(total)}
       </p>
-      {groups.map((g) => (
-        <div key={g} className="model-group">
-          <h3>{g}</h3>
-          {models!
-            .filter((m) => m.entry.group === g)
-            .map((m) => (
-              <ModelRow
-                key={m.entry.id}
-                m={m}
-                onAdd={() => void window.picx.addModel(m.entry.id)}
-                onRemove={() => void remove(m)}
-              />
+      {SECTIONS.map((sec) => {
+        const list = (models ?? []).filter((m) => sec.uses.includes(m.entry.use))
+        if (!list.length) return null
+        const groups = [...new Set(list.map((m) => m.entry.group))]
+        return (
+          <div key={sec.title} className="model-section" data-testid="model-section">
+            <h3>{sec.title}</h3>
+            <p className="muted">{sec.about}</p>
+            {groups.map((g) => (
+              <div key={g} className="model-group">
+                {groups.length > 1 && <h4>{g}</h4>}
+                {list
+                  .filter((m) => m.entry.group === g)
+                  .map((m) => (
+                    <ModelRow
+                      key={m.entry.id}
+                      m={m}
+                      onAdd={() => void window.picx.addModel(m.entry.id)}
+                      onRemove={() => void remove(m)}
+                    />
+                  ))}
+              </div>
             ))}
-        </div>
-      ))}
+          </div>
+        )
+      })}
       {removing && (
         <Confirm
           title={`Delete ${removing.m.entry.name}?`}

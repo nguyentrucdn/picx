@@ -104,6 +104,8 @@ describe('trashMedia', () => {
       // models/store.ts removes only its own `<id>.onnx` models and `.part` files in <userData>/models, and the styled
       // pictures made with a model in <userData>/cache/styled (ids checked against MODEL_ID).
       if (f.endsWith(join('models', 'store.ts'))) return false
+      // models/aiTools.ts removes only enlarge's own `picx-enlarge-<hex>-{in,out}.png` temp files (guarded in removeOwnTemp).
+      if (f.endsWith(join('models', 'aiTools.ts'))) return false
       // quickTemp.ts removes only its own temporary folder (guarded in removeQuickTemp).
       if (f.endsWith(join('main', 'quickTemp.ts'))) return false
       return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)

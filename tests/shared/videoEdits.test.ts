@@ -2,7 +2,15 @@ import { describe, expect, test } from 'vitest'
 import { DEFAULT_EDITS } from '../../src/shared/edits'
 import * as V from '../../src/shared/videoEdits'
 
-const clip = (key: string, ms: number, width = 1920, height = 1080): V.VideoClip => ({ key, id: 1, name: key, ms, width, height, edits: { ...DEFAULT_EDITS } })
+const clip = (key: string, ms: number, width = 1920, height = 1080): V.VideoClip => ({
+  key,
+  id: 1,
+  name: key,
+  ms,
+  width,
+  height,
+  edits: { ...DEFAULT_EDITS }
+})
 const one = (): V.VideoProject => V.newProject([clip('a', 10_000)])
 const two = (): V.VideoProject => V.newProject([clip('a', 10_000), clip('b', 4000, 1080, 1920)])
 
@@ -17,7 +25,10 @@ describe('cutting', () => {
     expect(p.parts).toHaveLength(3)
     expect(V.isChanged(p)).toBe(false) // only split
     p = V.removePart(p, 1)
-    expect(V.segments(p)).toEqual([{ clip: 0, start: 0, end: 3000 }, { clip: 0, start: 5000, end: 10_000 }])
+    expect(V.segments(p)).toEqual([
+      { clip: 0, start: 0, end: 3000 },
+      { clip: 0, start: 5000, end: 10_000 }
+    ])
     expect(V.finishedMs(p)).toBe(8000)
     expect(V.keepsPicture(p)).toBe(false)
     expect(V.gaps(p)).toEqual([{ start: 3000, end: 5000 }])
@@ -35,7 +46,9 @@ describe('cutting', () => {
     const p = V.removePart(V.splitAt(V.splitAt(one(), 3000), 5000), 1)
     expect(V.trimTo(p, 'start', 6000).parts).toEqual([{ start: 6000, end: 10_000 }])
     expect(V.trimTo(p, 'end', 2000).parts).toEqual([{ start: 0, end: 2000 }])
-    expect(V.trimTo(V.trimTo(p, 'start', 6000), 'start', 1000).parts).toEqual([{ start: 1000, end: 10_000 }])
+    expect(V.trimTo(V.trimTo(p, 'start', 6000), 'start', 1000).parts).toEqual([
+      { start: 1000, end: 10_000 }
+    ])
     expect(V.trimTo(p, 'start', 9950)).toEqual(p)
   })
 
@@ -59,9 +72,26 @@ describe('several videos', () => {
 
   test('reordering and removing take cuts and texts along', () => {
     let p = V.trimTo(V.trimTo(two(), 'start', 2000), 'end', 13_000)
-    p = { ...p, texts: [{ key: 't', text: 'x', color: '#fff', size: 0.1, x: 0.5, y: 0.5, start: 11_000, end: 12_000 }] }
+    p = {
+      ...p,
+      texts: [
+        {
+          key: 't',
+          text: 'x',
+          color: '#fff',
+          size: 0.1,
+          x: 0.5,
+          y: 0.5,
+          start: 11_000,
+          end: 12_000
+        }
+      ]
+    }
     const r = V.rearrange(p, [1, 0])
-    expect(V.segments(r)).toEqual([{ clip: 0, start: 0, end: 3000 }, { clip: 1, start: 2000, end: 10_000 }])
+    expect(V.segments(r)).toEqual([
+      { clip: 0, start: 0, end: 3000 },
+      { clip: 1, start: 2000, end: 10_000 }
+    ])
     expect(r.texts[0]).toMatchObject({ start: 1000, end: 2000 })
     expect(V.rearrange(p, [0])).toMatchObject({ texts: [], parts: [{ start: 2000, end: 10_000 }] })
     expect(V.rearrange(V.trimTo(two(), 'end', 5000), [1]).parts).toEqual([{ start: 0, end: 4000 }])
@@ -72,7 +102,9 @@ describe('the finished video', () => {
   test('times follow cuts and speed', () => {
     const p = { ...V.removePart(V.splitAt(V.splitAt(one(), 3000), 5000), 1), speed: 2 }
     expect(V.finishedMs(p)).toBe(4000)
-    expect([0, 3000, 4000, 5000, 7000].map((t) => V.toFinished(p, t))).toEqual([0, 1500, 1500, 1500, 2500])
+    expect([0, 3000, 4000, 5000, 7000].map((t) => V.toFinished(p, t))).toEqual([
+      0, 1500, 1500, 1500, 2500
+    ])
     expect(V.finishedRange(p, 2000, 6000)).toEqual({ from: 1000, to: 2000 })
     expect(V.finishedRange(p, 3200, 4800)).toBeNull()
   })
@@ -88,7 +120,10 @@ describe('the finished video', () => {
     expect(V.finishedSize({ ...one(), side: 2160 })).toEqual({ width: 1920, height: 1080 })
     expect(V.keepsPicture({ ...one(), side: 2160 })).toBe(true)
     expect(V.keepsPicture({ ...one(), side: 720 })).toBe(false)
-    expect(V.finishedSize(V.newProject([clip('b', 4000, 1081, 1921)]))).toEqual({ width: 1082, height: 1922 })
+    expect(V.finishedSize(V.newProject([clip('b', 4000, 1081, 1921)]))).toEqual({
+      width: 1082,
+      height: 1922
+    })
     expect(V.finishedSize(V.newProject([clip('b', 4000, 7680, 4320)])).width).toBe(4096)
     const turned = one()
     turned.clips[0].edits.rotate90 = 1

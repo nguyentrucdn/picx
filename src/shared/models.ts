@@ -27,6 +27,22 @@ export interface Recipe {
   norm?: 'imagenet'
   /** The output is light where it should be dark (drawings as white lines on black). */
   invert?: boolean
+  /**
+   * What the model gives: a picture (default); a class per pixel (scores per channel); one channel 0–1 (a cut-out);
+   * or the two colour channels of Lab (colourising).
+   */
+  output?: 'image' | 'classes' | 'alpha' | 'ab'
+  /** The output is this many times the input's size (enlarging). */
+  scale?: 2 | 4
+  /** An 'alpha' output is raw scores: turned into 0–1 by the logistic function. */
+  sigmoid?: boolean
+}
+
+/** A part a mask model can find: the output classes that make it (for 'alpha', 1 is the cut-out and 0 the rest). */
+export interface Part {
+  id: string
+  name: string
+  classes: number[]
 }
 
 const RECIPE_KEYS = [
@@ -40,7 +56,10 @@ const RECIPE_KEYS = [
   'styleImage',
   'batch',
   'norm',
-  'invert'
+  'invert',
+  'output',
+  'scale',
+  'sigmoid'
 ]
 
 export interface ModelEntry {
@@ -57,6 +76,8 @@ export interface ModelEntry {
   /** File name of the sample picture beside the catalog. */
   sample: string
   note?: string
+  /** Mask models: the parts they find. Read with partsOf. */
+  parts?: Part[]
   /** Checked separately: an entry whose recipe this picx doesn't understand is listed as needing a newer picx. */
   recipe: Recipe
 }
@@ -109,6 +130,10 @@ export function recipeSupported(r: unknown): r is Recipe {
   if (r.batch !== undefined && typeof r.batch !== 'boolean') return false
   if (r.invert !== undefined && typeof r.invert !== 'boolean') return false
   if (r.norm !== undefined && r.norm !== 'imagenet') return false
+  if (r.output !== undefined && !['image', 'classes', 'alpha', 'ab'].includes(r.output as string))
+    return false
+  if (r.scale !== undefined && r.scale !== 2 && r.scale !== 4) return false
+  if (r.sigmoid !== undefined && typeof r.sigmoid !== 'boolean') return false
   if (r.layout !== 'nchw' && r.layout !== 'nhwc') return false
   if (!RANGES.includes(r.range as Range)) return false
   if (r.outRange !== undefined && !RANGES.includes(r.outRange as Range)) return false
@@ -145,8 +170,24 @@ function parseEntry(x: unknown): ModelEntry | null {
     sourceUrl: e.sourceUrl,
     sample: e.sample,
     ...(e.note !== undefined ? { note: e.note as string } : {}),
+    ...(Array.isArray(e.parts) ? { parts: e.parts as Part[] } : {}),
     recipe: e.recipe as unknown as Recipe
   }
+}
+
+/** The parts a mask model finds; only well-formed ones, and none for other models. */
+export function partsOf(e: ModelEntry): Part[] {
+  if (e.use !== 'mask' || !Array.isArray(e.parts)) return []
+  return e.parts.filter(
+    (p): p is Part =>
+      isObj(p) &&
+      typeof p.id === 'string' &&
+      /^[a-z0-9-]{1,30}$/.test(p.id) &&
+      str(p.name, 60) &&
+      Array.isArray(p.classes) &&
+      p.classes.length > 0 &&
+      p.classes.every((c) => Number.isInteger(c) && c >= 0 && c < 1000)
+  )
 }
 
 /** A catalog from anywhere (bundled, stored, downloaded); null if anything in it is malformed. */

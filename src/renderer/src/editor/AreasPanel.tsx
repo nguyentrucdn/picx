@@ -1,7 +1,34 @@
 import { useState } from 'react'
 import { AREA_ADJUST, MAX_AREAS, type Area, type AreaAdjust, type EditParams } from '@shared/edits'
+import { partsOf, type ModelInfo } from '@shared/models'
 import { RangeSlider } from './HueMixer'
 import { newArea, type BrushState } from './areas'
+import { MAIN_PARTS, maskModels, modelFor, sizeText } from './aiParts'
+
+/** What a background (or subject) can be replaced with. */
+const REPLACE: [string, string][] = [
+  ['White', '#ffffff'],
+  ['Black', '#000000'],
+  ['Grey', '#808080'],
+  ['Green', '#00b140'],
+  ['Blue', '#0047bb'],
+  ['Transparent', 'transparent']
+]
+
+/** Colours to recolour with. */
+const RECOLOURS: [string, string][] = [
+  ['Red', '#d62828'],
+  ['Orange', '#f77f00'],
+  ['Yellow', '#fcbf49'],
+  ['Green', '#2a9d50'],
+  ['Teal', '#14919b'],
+  ['Blue', '#1d4ed8'],
+  ['Purple', '#7b2cbf'],
+  ['Pink', '#ff5d8f'],
+  ['Brown', '#7f5539'],
+  ['Black', '#1a1a1a'],
+  ['White', '#f5f5f5']
+]
 
 const LABELS: Record<AreaAdjust, string> = {
   exposure: 'Exposure',
@@ -25,6 +52,9 @@ export function AreasPanel(props: {
   onShowOverlay(v: boolean): void
   onChange(p: EditParams, key?: string): void
   onCommit(): void
+  models: ModelInfo[]
+  /** AI areas whose part is being found, or can't be (its model is missing). */
+  aiState: Record<string, 'finding' | 'missing' | 'error'>
 }): React.JSX.Element {
   const { params, selected } = props
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
@@ -38,6 +68,27 @@ export function AreasPanel(props: {
     props.onBrush({ ...props.brush, mode: kind === 'brush' ? 'add' : null })
   }
   const full = params.areas.length >= MAX_AREAS
+  const addAi = (model: ModelInfo, part: { id: string; name: string }): void => {
+    // without its model the area is there at once; its part is found when the download is done
+    if (model.state.kind !== 'ready' && model.state.kind !== 'downloading')
+      void window.picx.addModel(model.entry.id)
+    const a = newArea('ai', params.areas, {
+      model: model.entry.id,
+      parts: [part.id],
+      name: part.name
+    })
+    props.onChange({ ...params, areas: [...params.areas, a] })
+    props.onSelect(a.id)
+    props.onBrush({ ...props.brush, mode: null })
+  }
+  const masks = maskModels(props.models)
+  const main = MAIN_PARTS.map((id) => modelFor(props.models, id)).filter((c) => !!c)
+  const badge = (m: ModelInfo): string | null =>
+    m.state.kind === 'ready'
+      ? null
+      : m.state.kind === 'downloading'
+        ? `${Math.round(m.state.fraction * 100)} %`
+        : `↓ ${sizeText(m.entry.bytes)}`
 
   return (
     <section className="areas-panel">
@@ -53,6 +104,52 @@ export function AreasPanel(props: {
           </button>
         ))}
       </div>
+      {masks.length > 0 && (
+        <div className="presets ai-parts">
+          {main.map(({ model, part }) => (
+            <button
+              key={part.id}
+              onClick={() => addAi(model, part)}
+              disabled={full}
+              title={
+                model.state.kind === 'ready'
+                  ? `Find the ${part.name.toLowerCase()} with ${model.entry.name}`
+                  : `Needs ${model.entry.name} (${sizeText(model.entry.bytes)}, ${model.entry.licence}): click to download`
+              }
+            >
+              + {part.name}
+              {badge(model) && <span className="badge">{badge(model)}</span>}
+            </button>
+          ))}
+          <select
+            aria-label="More parts"
+            value=""
+            disabled={full}
+            onChange={(e) => {
+              const [mid, pid] = e.target.value.split('|')
+              const m = masks.find((x) => x.entry.id === mid)
+              const part = m && partsOf(m.entry).find((x) => x.id === pid)
+              if (m && part) addAi(m, part)
+            }}
+          >
+            <option value="">More parts…</option>
+            {masks.map((m) => (
+              <optgroup
+                key={m.entry.id}
+                label={`${m.entry.name}${badge(m) ? ` (${badge(m)})` : ''}`}
+              >
+                {partsOf(m.entry)
+                  .filter((x) => !MAIN_PARTS.includes(x.id))
+                  .map((x) => (
+                    <option key={x.id} value={`${m.entry.id}|${x.id}`}>
+                      {x.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+      )}
       {!params.areas.length && (
         <p className="muted tool-hint">Add an area, then change just that part of the photo.</p>
       )}
@@ -86,6 +183,19 @@ export function AreasPanel(props: {
                 onDoubleClick={() => setRenaming({ id: a.id, name: a.name })}
               >
                 {a.name}
+              </span>
+            )}
+            {props.aiState[a.id] === 'finding' && (
+              <span className="area-finding" data-testid="area-finding">
+                Finding…
+              </span>
+            )}
+            {props.aiState[a.id] === 'missing' && (
+              <span
+                className="area-missing"
+                title="Its model isn’t downloaded: only the brush applies"
+              >
+                No model
               </span>
             )}
             <button
@@ -179,6 +289,96 @@ export function AreasPanel(props: {
               onCommit={() => undefined}
             />
           )}
+          {area.ai?.parts.some((x) => x === 'subject' || x === 'background') && (
+            <div className="background-tools">
+              <RangeSlider
+                label="Blur"
+                min={0}
+                max={100}
+                value={area.blur ?? 0}
+                testId="area-blur"
+                onChange={(v) => setArea({ ...area, blur: v || undefined }, `area-${area.id}-blur`)}
+                onCommit={props.onCommit}
+              />
+              <span className="muted">Replace</span>
+              <div className="swatches">
+                {REPLACE.map(([name, color]) => (
+                  <button
+                    key={color}
+                    aria-label={`Replace with ${name}`}
+                    title={name}
+                    className={`${area.replace?.color === color ? 'on' : ''} ${color === 'transparent' ? 'checker' : ''}`}
+                    style={color === 'transparent' ? undefined : { background: color }}
+                    onClick={() => setArea({ ...area, replace: { color } })}
+                  />
+                ))}
+                {area.replace && (
+                  <button
+                    className="ghost small"
+                    onClick={() => setArea({ ...area, replace: null })}
+                  >
+                    Keep it
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="recolour">
+            <span className="muted">Colour</span>
+            <div className="swatches">
+              {RECOLOURS.map(([name, hex]) => (
+                <button
+                  key={hex}
+                  aria-label={`Recolour ${name}`}
+                  title={name}
+                  className={area.color?.hex === hex ? 'on' : ''}
+                  style={{ background: hex }}
+                  onClick={() =>
+                    setArea({ ...area, color: { hex, strength: area.color?.strength ?? 80 } })
+                  }
+                />
+              ))}
+              <input
+                type="color"
+                aria-label="Recolour with any colour"
+                value={area.color?.hex ?? '#808080'}
+                onChange={(e) =>
+                  setArea(
+                    {
+                      ...area,
+                      color: { hex: e.target.value, strength: area.color?.strength ?? 80 }
+                    },
+                    `area-${area.id}-color`
+                  )
+                }
+                onBlur={props.onCommit}
+              />
+              {area.color && (
+                <button
+                  className="ghost small"
+                  onClick={() => setArea({ ...area, color: undefined })}
+                >
+                  No colour
+                </button>
+              )}
+            </div>
+            {area.color && (
+              <RangeSlider
+                label="Strength"
+                min={0}
+                max={100}
+                value={area.color.strength}
+                testId="area-recolor-strength"
+                onChange={(v) =>
+                  setArea(
+                    { ...area, color: { ...area.color!, strength: v } },
+                    `area-${area.id}-strength`
+                  )
+                }
+                onCommit={props.onCommit}
+              />
+            )}
+          </div>
           {AREA_ADJUST.map((k) => {
             const ev = k === 'exposure'
             const v = area.adjust[k] ?? 0

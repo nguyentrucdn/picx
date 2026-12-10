@@ -79,15 +79,28 @@ export type AreaAdjust = (typeof AREA_ADJUST)[number]
 export interface Area {
   id: string
   name: string
-  kind: 'gradient' | 'radial' | 'brush'
+  kind: 'gradient' | 'radial' | 'brush' | 'ai'
   hidden: boolean
   invert: boolean
   /** From (x1, y1), fully in, to (x2, y2), fully out. */
   gradient?: { x1: number; y1: number; x2: number; y2: number }
   /** An ellipse: centre, radii (fractions of the long side), angle in degrees, feather 0–1. */
   radial?: { cx: number; cy: number; rx: number; ry: number; angle: number; feather: number }
+  /** An area found by an AI model: which model, and which of its parts (sky, hair, …). */
+  ai?: { model: string; parts: string[] }
   strokes: { add: Stroke[]; remove: Stroke[] }
   adjust: Partial<Record<AreaAdjust, number>>
+  /** Recolour: move the area's colour toward this one, keeping its light and shade; strength 0–100. */
+  color?: { hex: string; strength: number }
+  /** Blur the area (backgrounds), 0–100. */
+  blur?: number
+  /** Replace the area with a colour, or make it transparent. */
+  replace?: { color: string } | null
+}
+/** Something brushed over, to be filled in from its surroundings by an AI model. */
+export interface Erasure {
+  id: string
+  strokes: Stroke[]
 }
 /** A face found on a photo, upright as shown: its box (x, y, width, height) and five points (the face's right eye, left
  * eye, nose, right and left mouth corners), all 0–1 of the photo. */
@@ -129,6 +142,7 @@ export interface EditParams {
   sharpness: number
   noise: number
   vignette: number
+  colorize: number
   rotate90: 0 | 1 | 2 | 3
   straighten: number
   /** Perspective: leaning buildings (vertical) and walls seen from the side (horizontal). */
@@ -150,6 +164,7 @@ export interface EditParams {
   border: { width: number; color: string }
   areas: Area[]
   stickers: Sticker[]
+  erasures: Erasure[]
 }
 
 export const DEFAULT_EDITS: EditParams = {
@@ -167,6 +182,7 @@ export const DEFAULT_EDITS: EditParams = {
   sharpness: 0,
   noise: 0,
   vignette: 0,
+  colorize: 0,
   rotate90: 0,
   straighten: 0,
   perspV: 0,
@@ -185,7 +201,8 @@ export const DEFAULT_EDITS: EditParams = {
   grain: { amount: 0, size: 25 },
   border: { width: 0, color: '#ffffff' },
   areas: [],
-  stickers: []
+  stickers: [],
+  erasures: []
 }
 
 export const RANGES = {
@@ -203,6 +220,8 @@ export const RANGES = {
   sharpness: [0, 100],
   noise: [0, 100],
   vignette: [-100, 100],
+  /** Colour a black-and-white photo with an AI model, this strong. */
+  colorize: [0, 100],
   straighten: [-45, 45],
   perspV: [-100, 100],
   perspH: [-100, 100]
@@ -417,9 +436,25 @@ const strokeList = (x: unknown, max: number): Stroke[] =>
     return pts.length ? { pts, r: size(s.r), amount: clamp(num(s.amount), -1, 1) } : null
   })
 
+const PART = /^[a-z0-9-]{1,30}$/
+
 function normalizeArea(a: Record<string, unknown>): Area | null {
-  const kind = (['gradient', 'radial', 'brush'] as const).find((k) => k === a.kind)
+  const kind = (['gradient', 'radial', 'brush', 'ai'] as const).find((k) => k === a.kind)
   if (!kind || typeof a.id !== 'string' || !/^[\w-]{1,40}$/.test(a.id)) return null
+  const aiOf = (x: unknown): Area['ai'] | null => {
+    const v = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
+    if (typeof v.model !== 'string' || !/^[a-z0-9-]{1,40}$/.test(v.model)) return null
+    const parts = [
+      ...new Set(
+        (Array.isArray(v.parts) ? v.parts : []).filter(
+          (q): q is string => typeof q === 'string' && PART.test(q)
+        )
+      )
+    ].slice(0, 4)
+    return parts.length ? { model: v.model, parts } : null
+  }
+  const ai = kind === 'ai' ? aiOf(a.ai) : null
+  if (kind === 'ai' && !ai) return null
   const o = (x: unknown): Record<string, unknown> =>
     x && typeof x === 'object' ? (x as Record<string, unknown>) : {}
   const g = o(a.gradient)
@@ -459,9 +494,32 @@ function normalizeArea(a: Record<string, unknown>): Area | null {
           }
         }
       : {}),
+    ...(ai ? { ai } : {}),
     strokes: { add: strokeList(strokes.add, 300), remove: strokeList(strokes.remove, 300) },
-    adjust
+    adjust,
+    ...areaLooks(a)
   }
+}
+
+/** An area's recolour, blur and replacement, when set and valid. */
+function areaLooks(a: Record<string, unknown>): Pick<Area, 'color' | 'blur' | 'replace'> {
+  const out: Pick<Area, 'color' | 'blur' | 'replace'> = {}
+  const c = a.color as Record<string, unknown> | undefined
+  if (c && typeof c === 'object' && typeof c.hex === 'string' && HEX.test(c.hex)) {
+    const strength = clamp(num(c.strength), 0, 100)
+    if (strength > 0) out.color = { hex: c.hex.toLowerCase(), strength }
+  }
+  if (typeof a.blur === 'number' && Number.isFinite(a.blur) && a.blur > 0)
+    out.blur = clamp(a.blur, 0, 100)
+  const r = a.replace as Record<string, unknown> | undefined
+  if (
+    r &&
+    typeof r === 'object' &&
+    typeof r.color === 'string' &&
+    (r.color === 'transparent' || HEX.test(r.color))
+  )
+    out.replace = { color: r.color.toLowerCase() }
+  return out
 }
 
 /** Validate anything (stored JSON, IPC input) into a complete EditParams. */
@@ -550,6 +608,11 @@ export function normalizeEdits(x: unknown): EditParams {
     color: typeof b.color === 'string' && HEX.test(b.color) ? b.color : '#ffffff'
   }
   p.areas = list(o.areas, 100, normalizeArea).slice(0, MAX_AREAS)
+  p.erasures = list(o.erasures, 200, (e) => {
+    if (typeof e.id !== 'string' || !/^[\w-]{1,40}$/.test(e.id)) return null
+    const strokes = strokeList(e.strokes, 50)
+    return strokes.length ? { id: e.id, strokes } : null
+  }).slice(0, 50)
   p.stickers = list(o.stickers, 100, (t) => {
     const kind = t.kind === 'emoji' || t.kind === 'art' ? t.kind : null
     if (!kind || typeof t.id !== 'string' || !t.id || t.id.length > 40) return null
@@ -602,7 +665,8 @@ export function isIdentity(p: EditParams): boolean {
     sameLook(lookOf(p), lookOf(DEFAULT_EDITS)) &&
     p.border.width === 0 &&
     !p.areas.length &&
-    !p.stickers.length
+    !p.stickers.length &&
+    !p.erasures.length
   )
 }
 

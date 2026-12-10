@@ -3,7 +3,7 @@ import { brushMask } from './marks'
 import { retouched } from './retouch'
 import { FRAGMENT, VERTEX } from './shaders'
 import { EFFECTS, STYLE_FRAGMENT } from './styleShader'
-import { AREA_FRAGMENT } from './areaShader'
+import { AREA_FRAGMENT, BLUR_FRAGMENT } from './areaShader'
 import { areaMask } from './marks'
 
 type Canvas = HTMLCanvasElement | OffscreenCanvas
@@ -60,9 +60,16 @@ const AREA_UNIFORMS = [
   'u_tint',
   'u_saturation',
   'u_clarity',
-  'u_overlay'
+  'u_overlay',
+  'u_aiMask',
+  'u_hasAi',
+  'u_recolor',
+  'u_blurred',
+  'u_hasBlur',
+  'u_replaceMode',
+  'u_replace'
 ] as const
-const KINDS = { gradient: 0, radial: 1, brush: 2 } as const
+const KINDS = { gradient: 0, radial: 1, brush: 2, ai: 3 } as const
 
 /** One WebGL2 pipeline for both the live preview and the full-resolution export. */
 export class EditRenderer {
@@ -77,9 +84,24 @@ export class EditRenderer {
   private curvesTex: WebGLTexture | null = null
   /** Area passes: their program, two pictures to work between, and each area's brush mask. */
   private areaProgram!: WebGLProgram
+  private blurProgram!: WebGLProgram
+  private blurLoc = {
+    u_src: null as WebGLUniformLocation | null,
+    u_step: null as WebGLUniformLocation | null
+  }
   private areaLoc = {} as Record<(typeof AREA_UNIFORMS)[number], WebGLUniformLocation | null>
   private ping: { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }[] = []
   private areaMasks = new Map<string, { key: string; tex: WebGLTexture }>()
+  /** The photo as the colourise model coloured it, and which one it is (for the retouch key). */
+  private colorized: { image: TexImageSource; version: number } | null = null
+  private colorizedVersion = 0
+  /** Erase patches, by erasure id. */
+  private patches = new Map<
+    string,
+    { image: TexImageSource; box: { x: number; y: number; w: number; h: number } }
+  >()
+  /** AI areas' masks, by area id: the picture and its texture. */
+  private aiMasks = new Map<string, { img: TexImageSource; tex: WebGLTexture | null }>()
   private curvesKey = ''
   private loc = {} as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
   private source: TexImageSource | null = null
@@ -155,8 +177,12 @@ export class EditRenderer {
     for (const u of UNIFORMS) this.loc[u] = gl.getUniformLocation(this.program, u)
     this.areaProgram = link(AREA_FRAGMENT)
     for (const u of AREA_UNIFORMS) this.areaLoc[u] = gl.getUniformLocation(this.areaProgram, u)
+    this.blurProgram = link(BLUR_FRAGMENT)
+    this.blurLoc.u_src = gl.getUniformLocation(this.blurProgram, 'u_src')
+    this.blurLoc.u_step = gl.getUniformLocation(this.blurProgram, 'u_step')
     this.ping = []
     this.areaMasks.clear()
+    for (const m of this.aiMasks.values()) m.tex = null // made again from their pictures
     this.styleProgram = link(STYLE_FRAGMENT)
     for (const u of STYLE_UNIFORMS) this.styleLoc[u] = gl.getUniformLocation(this.styleProgram, u)
     this.styledTex = this.passTex = this.passFbo = this.curvesTex = null
@@ -236,15 +262,49 @@ export class EditRenderer {
   /** Bring the retouched photo and the brush mask up to date with these edits. */
   private prepare(p: EditParams): void {
     const gl = this.gl
-    const retouch = p.spots.length || p.eyes.length ? JSON.stringify([p.spots, p.eyes]) : NONE
+    // erasures first (their patches, in order), then spots and red eyes
+    const erased = p.erasures.filter((e) => this.patches.has(e.id))
+    const colour = p.colorize > 0 && this.colorized ? this.colorized : null
+    const retouch =
+      p.spots.length || p.eyes.length || erased.length || colour
+        ? JSON.stringify([
+            p.spots,
+            p.eyes,
+            erased.map((e) => e.id),
+            colour ? [colour.version, p.colorize] : 0
+          ])
+        : NONE
     if (retouch !== this.retouchKey && this.source) {
       this.retouchKey = retouch
       gl.activeTexture(gl.TEXTURE0)
       if (this.texture) gl.deleteTexture(this.texture)
+      let base: TexImageSource = this.source
+      if (erased.length || colour) {
+        const c = new OffscreenCanvas(this.srcW, this.srcH)
+        const g = c.getContext('2d')!
+        g.drawImage(this.source as CanvasImageSource, 0, 0, this.srcW, this.srcH)
+        for (const e of erased) {
+          const { image, box } = this.patches.get(e.id)!
+          g.drawImage(
+            image as CanvasImageSource,
+            box.x * this.srcW,
+            box.y * this.srcH,
+            box.w * this.srcW,
+            box.h * this.srcH
+          )
+        }
+        if (colour) {
+          // the model's hue and saturation on this picture's own lightness, as strong as asked
+          g.globalCompositeOperation = 'color'
+          g.globalAlpha = p.colorize / 100
+          g.drawImage(colour.image as CanvasImageSource, 0, 0, this.srcW, this.srcH)
+        }
+        base = c
+      }
       this.texture = this.makeTexture(
-        retouch === NONE
-          ? this.source
-          : retouched(this.source as CanvasImageSource, this.srcW, this.srcH, p.spots, p.eyes)
+        p.spots.length || p.eyes.length
+          ? retouched(base as CanvasImageSource, this.srcW, this.srcH, p.spots, p.eyes)
+          : base
       )
     }
     this.prepareStyle(p)
@@ -338,7 +398,15 @@ export class EditRenderer {
     }
     const pw = Math.max(1, outW - 2 * b)
     const ph = Math.max(1, outH - 2 * b)
-    const areas = p.areas.filter((a) => !a.hidden && (a.id === opts.showArea || Object.values(a.adjust).some((v) => v)))
+    const areas = p.areas.filter(
+      (a) =>
+        !a.hidden &&
+        (a.id === opts.showArea ||
+          !!a.color ||
+          !!a.blur ||
+          !!a.replace ||
+          Object.values(a.adjust).some((v) => v))
+    )
     if (!areas.length) {
       gl.viewport(b, b, pw, ph)
       this.drawMain(p)
@@ -353,18 +421,49 @@ export class EditRenderer {
     let to = B
     for (let i = 0; i < areas.length; i++) {
       const last = i === areas.length - 1
+      const a = areas[i]
+      // blur: up to 3 % of the photo's long side, as a lens would
+      const blurred = a.blur
+        ? this.blurOf(from.tex, pw, ph, (a.blur / 100) * 0.03 * Math.max(pw, ph))
+        : null
       gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : to.fbo)
       gl.viewport(last ? b : 0, last ? b : 0, pw, ph)
-      this.drawArea(p, areas[i], from.tex, areas[i].id === opts.showArea)
+      this.drawArea(p, a, from.tex, a.id === opts.showArea, blurred)
       ;[from, to] = [to, from]
     }
   }
 
-  /** A picture to draw into, pw × ph. */
+  /**
+   * This picture (w × h, stored like the area passes'), blurred by σ = `sigma` pixels: two passes of 13 taps, at a
+   * size small enough that the taps stay close (blurring hides the lower resolution).
+   */
+  private blurOf(src: WebGLTexture, w: number, h: number, sigma: number): WebGLTexture {
+    const gl = this.gl
+    const k = Math.min(16, Math.max(1, sigma / 6))
+    const [bw, bh] = [Math.max(1, Math.round(w / k)), Math.max(1, Math.round(h / k))]
+    const s = sigma / k / 3 // the taps' spacing, in pixels of the small picture
+    const [A, B] = [this.target(2, bw, bh, true), this.target(3, bw, bh, true)]
+    gl.useProgram(this.blurProgram)
+    gl.viewport(0, 0, bw, bh)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.uniform1i(this.blurLoc.u_src, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo)
+    gl.bindTexture(gl.TEXTURE_2D, src)
+    gl.uniform2f(this.blurLoc.u_step, s / bw, 0)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, B.fbo)
+    gl.bindTexture(gl.TEXTURE_2D, A.tex)
+    gl.uniform2f(this.blurLoc.u_step, 0, s / bh)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    return B.tex
+  }
+
+  /** A picture to draw into, w × h; smooth when read between its pixels (`linear`), else exact. */
   private target(
     i: number,
     w: number,
-    h: number
+    h: number,
+    linear = false
   ): { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number } {
     const gl = this.gl
     const t = this.ping[i]
@@ -378,8 +477,8 @@ export class EditRenderer {
     gl.bindTexture(gl.TEXTURE_2D, tex)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     for (const [k, v] of [
-      [gl.TEXTURE_MIN_FILTER, gl.NEAREST],
-      [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+      [gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST],
+      [gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST],
       [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
       [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]
     ])
@@ -392,7 +491,13 @@ export class EditRenderer {
     return this.ping[i]
   }
 
-  private drawArea(p: EditParams, a: EditParams['areas'][number], prev: WebGLTexture, overlay = false): void {
+  private drawArea(
+    p: EditParams,
+    a: EditParams['areas'][number],
+    prev: WebGLTexture,
+    overlay = false,
+    blurred: WebGLTexture | null = null
+  ): void {
     const gl = this.gl
     const L = this.areaLoc
     gl.useProgram(this.areaProgram)
@@ -424,7 +529,67 @@ export class EditRenderer {
     gl.uniform1f(L.u_saturation, v('saturation'))
     gl.uniform1f(L.u_clarity, v('clarity'))
     gl.uniform1i(L.u_overlay, overlay ? 1 : 0)
+    const ai = a.kind === 'ai' ? this.aiMaskTex(a.id) : null
+    gl.activeTexture(gl.TEXTURE3)
+    gl.bindTexture(gl.TEXTURE_2D, ai ?? this.areaMaskTex(a))
+    gl.uniform1i(L.u_aiMask, 3)
+    gl.uniform1i(L.u_hasAi, ai ? 1 : 0)
+    gl.activeTexture(gl.TEXTURE4)
+    gl.bindTexture(gl.TEXTURE_2D, blurred ?? prev)
+    gl.uniform1i(L.u_blurred, 4)
+    gl.uniform1i(L.u_hasBlur, blurred ? 1 : 0)
+    const rc = a.replace?.color
+    gl.uniform1i(L.u_replaceMode, !rc ? 0 : rc === 'transparent' ? 2 : 1)
+    gl.uniform3f(
+      L.u_replace,
+      rc && rc !== 'transparent' ? parseInt(rc.slice(1, 3), 16) / 255 : 0,
+      rc && rc !== 'transparent' ? parseInt(rc.slice(3, 5), 16) / 255 : 0,
+      rc && rc !== 'transparent' ? parseInt(rc.slice(5, 7), 16) / 255 : 0
+    )
+    const c = a.color
+    gl.uniform4f(
+      L.u_recolor,
+      c ? parseInt(c.hex.slice(1, 3), 16) / 255 : 0,
+      c ? parseInt(c.hex.slice(3, 5), 16) / 255 : 0,
+      c ? parseInt(c.hex.slice(5, 7), 16) / 255 : 0,
+      c ? c.strength / 100 : 0
+    )
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  /** The photo coloured by the colourise model; null while there is none. */
+  setColorized(image: TexImageSource | null): void {
+    this.colorized = image ? { image, version: ++this.colorizedVersion } : null
+    this.retouchKey = NONE + 'changed'
+  }
+
+  /** An erasure's patch (made by the erase model) and where it goes on the photo; null while there is none. */
+  setErasure(
+    id: string,
+    patch: { image: TexImageSource; box: { x: number; y: number; w: number; h: number } } | null
+  ): void {
+    if (patch) this.patches.set(id, patch)
+    else this.patches.delete(id)
+    this.retouchKey = NONE + 'changed' // drawn again with the next render
+  }
+
+  /** An AI area's mask (where its parts are, white, the photo's shape); null while there is none. */
+  setAreaMask(areaId: string, img: TexImageSource | null): void {
+    const had = this.aiMasks.get(areaId)
+    if (had?.img === img) return
+    if (had?.tex) this.gl.deleteTexture(had.tex)
+    if (img) this.aiMasks.set(areaId, { img, tex: null })
+    else this.aiMasks.delete(areaId)
+  }
+
+  private aiMaskTex(id: string): WebGLTexture | null {
+    const m = this.aiMasks.get(id)
+    if (!m) return null
+    if (!m.tex) {
+      this.gl.activeTexture(this.gl.TEXTURE3)
+      m.tex = this.makeTexture(m.img)
+    }
+    return m.tex
   }
 
   /** Where the brush added to (red) or took away from (green) an area, on the whole photo. */
@@ -547,6 +712,7 @@ export class EditRenderer {
       this.gl.deleteFramebuffer(t.fbo)
     }
     for (const m of this.areaMasks.values()) this.gl.deleteTexture(m.tex)
+    for (const m of this.aiMasks.values()) if (m.tex) this.gl.deleteTexture(m.tex)
     if (this.styledTex) this.gl.deleteTexture(this.styledTex)
     if (this.passTex) this.gl.deleteTexture(this.passTex)
     if (this.passFbo) this.gl.deleteFramebuffer(this.passFbo)

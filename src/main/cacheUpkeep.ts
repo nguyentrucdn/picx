@@ -1,6 +1,8 @@
 import { readdir, rm, stat } from 'fs/promises'
 import { basename, join, sep } from 'path'
 import type { Db } from './db/db'
+import { normalizeEdits } from '@shared/edits'
+import { strokesHash } from './models/aiTools'
 
 const TEMP_GRACE_MS = 60 * 60_000 // a temp file younger than this may be a write in flight
 
@@ -77,11 +79,38 @@ export async function cleanCache(
       }[]
     ).map((r) => `${r.id}-${r.s}`)
   )
+  // What AI tools made for saved edits: masks of their AI areas, colourised photos, erase patches.
+  const aiUsed = new Set<string>()
+  for (const r of db.prepare('SELECT media_id AS id, params FROM edits').all() as {
+    id: number
+    params: string
+  }[]) {
+    let p
+    try {
+      p = normalizeEdits(JSON.parse(r.params))
+    } catch {
+      continue
+    }
+    for (const a of p.areas)
+      if (a.ai) aiUsed.add(`masks:${r.id}:${a.ai.model}:${[...a.ai.parts].sort().join('+')}`)
+    if (p.colorize > 0) aiUsed.add(`colorized:${r.id}`)
+    for (const e of p.erasures) aiUsed.add(`erase:${r.id}:${strokesHash(e.strokes)}`)
+  }
+  const AI_NAME = /^(\d+)-\d+-\d+-([a-z0-9-]+?)-[0-9a-f]{8}(?:-(.+?))?\.(png|json)$/
   const now = Date.now()
   let removed = 0
   let freedBytes = 0
   const root = cacheRoot(userData)
-  for (const kind of ['thumbs', 'previews', 'fullres', 'edited', 'styled']) {
+  for (const kind of [
+    'thumbs',
+    'previews',
+    'fullres',
+    'edited',
+    'styled',
+    'masks',
+    'colorized',
+    'erase'
+  ]) {
     for await (const f of files(join(root, kind))) {
       const name = basename(f)
       const s = await stat(f).catch(() => null)
@@ -92,6 +121,17 @@ export async function cleanCache(
       else if (kind === 'styled') {
         const m = name.match(/^(\d+)-\d+-\d+-([a-z0-9-]+?)(?:-[0-9a-f]{16})?\.png$/)
         orphan = name.endsWith('.png') && !(m && styles.has(`${m[1]}-${m[2]}`))
+      } else if (kind === 'masks' || kind === 'colorized' || kind === 'erase') {
+        // made again when needed: kept only while a saved edit uses them
+        const m = AI_NAME.exec(name)
+        const key =
+          m &&
+          (kind === 'masks'
+            ? `masks:${m[1]}:${m[2]}:${m[3]}`
+            : kind === 'colorized'
+              ? `colorized:${m[1]}`
+              : `erase:${m[1]}:${m[3]}`)
+        orphan = !key || !aiUsed.has(key)
       } else if (kind === 'edited') {
         const m = name.match(/^(.+-e\d+)\.(webp|jpg)$/)
         orphan = !!m && !edited.has(m[1])

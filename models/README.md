@@ -1,4 +1,4 @@
-# AI models for photo styles
+# AI models for photo styles and tools
 
 `catalog.json` lists the models picx offers in Settings › AI models. picx ships this file and refreshes it from
 `main` of this repository, so adding or fixing a model is an edit here, not a new picx release. Models are never
@@ -17,6 +17,21 @@ match.
 3. `cd engine && uv run python scripts/check_models.py --out <scratch> --fill` downloads every model, fills in the new
    sizes and checksums, runs each on `source.jpg` (or `--photos portrait.jpg` for portrait styles) and writes a contact sheet to look at.
 4. Make `samples/<id>.jpg` (320 px) from its result, and bump `updated`.
+
+### AI tools
+
+Besides styles (`use: "style"`), the catalog lists models for the editor's AI tools, with more recipe settings:
+
+- `use: "mask"`: finding parts of a photo for the Areas tab. `output: "classes"` (a score per class; each pixel is
+  its best class) or `"alpha"` (one channel, 0–1; with `sigmoid: true` when it gives raw scores). `parts` lists what
+  can be found: `{ id, name, classes }`; for `"alpha"`, class 1 is the channel and class 0 the rest. Subject,
+  Background, Sky, Hair and Skin get their own buttons; other parts are under "More parts".
+- `use: "erase"`: LaMa-style filling in; inputs a picture and a mask (1 where to fill) at `fixed` size.
+- `use: "colorize"`: `output: "ab"`, Lab a and b for a grey picture; picx keeps the photo's own lightness.
+- `use: "upscale"`: `scale: 4`, run in tiles on the exported picture.
+
+`engine/scripts/convert_ai_tools.py` makes the colourise and enlarge models from their authors' weights (they are
+attached to `models-v1`); `check_models.py` runs every kind and puts the results on its contact sheet.
 
 Only offer models whose licence allows picx's use; say "Non-commercial" when that is all it allows.
 

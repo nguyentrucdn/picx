@@ -9,6 +9,8 @@ import type { Db } from '../db/db'
 import { CatalogSource, REMOTE_CATALOG } from './catalog'
 import { ModelStore } from './store'
 import { StyledService, styledResponse } from './styled'
+import { AiService, aiResponse, type AiMissing, type Box } from './aiTools'
+import { normalizeEdits, type Stroke } from '@shared/edits'
 
 export interface ModelsSetup {
   store: ModelStore
@@ -22,6 +24,11 @@ export interface ModelsSetup {
     pickStylePicture(): Promise<string | null>
     openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
     findFaces(target: string): Promise<FaceSpot[]>
+    makeErasure(
+      target: string,
+      strokes: Stroke[]
+    ): Promise<{ hash: string; box: Box } | { missing: AiMissing }>
+    enlargeImage(png: Uint8Array, scale: 2 | 4): Promise<Uint8Array>
   }
 }
 
@@ -68,6 +75,13 @@ export function setupModels(opts: {
     engine: opts.engine,
     source: opts.source
   })
+  const ai = new AiService({
+    cache: join(opts.userData, 'cache'),
+    store,
+    catalog,
+    engine: opts.engine,
+    source: opts.source
+  })
   const sample = async (url: string): Promise<Response | null> => {
     const m = /^picx:\/\/model-sample\/([^/?#]+)$/.exec(url)
     if (!m) return null
@@ -80,7 +94,7 @@ export function setupModels(opts: {
   }
   return {
     store,
-    routes: [(url) => styledResponse(url, styled), sample],
+    routes: [(url) => styledResponse(url, styled), (url) => aiResponse(url, ai), sample],
     handlers: {
       listModels: async () => store.list(),
       refreshModels: async () => {
@@ -91,6 +105,18 @@ export function setupModels(opts: {
       removeModel: (id) => store.remove(id),
       modelUsage: async (id) => store.usage(opts.db, id),
       findFaces: (target) => findFaces(target, opts),
+      makeErasure: async (target, strokes) => {
+        // checked like a stored edit: at most 50 strokes, each well formed
+        const clean = normalizeEdits({ erasures: [{ id: 'x', strokes }] }).erasures[0]?.strokes
+        if (!clean) return { missing: 'patch' }
+        const r = await ai.erasure(String(target), clean)
+        return 'missing' in r ? r : { hash: r.hash, box: r.box }
+      },
+      enlargeImage: async (png, scale) => {
+        if (!(png instanceof Uint8Array) || (scale !== 2 && scale !== 4))
+          throw new Error('Bad enlarge request')
+        return ai.enlarge(png, scale)
+      },
       openModelLink: async (id, which) => {
         const m = catalog.current().models.find((x) => x.id === id)
         const url = m && (which === 'licence' ? m.licenceUrl : m.sourceUrl)

@@ -3,6 +3,9 @@ import type { EditParams } from '@shared/edits'
 import type { ExportFormat, MediaItem } from '@shared/types'
 import { errorText } from '../store'
 import { renderFullRes } from './exportImage'
+import { enlargeScale } from './enlarge'
+import { useStyleModels } from './useStyleModels'
+import { sizeText } from './aiParts'
 
 const SIZES: { label: string; value: number | null }[] = [
   { label: 'Original', value: null },
@@ -29,6 +32,15 @@ export function ExportDialog(props: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<{ path: string; note: string | null } | null>(null)
+  const [enlarge, setEnlarge] = useState<1 | 2 | 4>(1)
+  const models = useStyleModels()
+  const bigModel =
+    models.find(
+      (m) => m.listed && m.supported && m.entry.use === 'upscale' && m.state.kind === 'ready'
+    ) ??
+    models.find((m) => m.listed && m.supported && m.entry.use === 'upscale') ??
+    null
+  const canEnlarge = bigModel?.state.kind === 'ready'
 
   useEffect(() => {
     ref.current?.showModal()
@@ -43,13 +55,21 @@ export function ExportDialog(props: {
         props.params,
         exact ? Math.max(exact.w, exactH) : size
       )
-      const out = await window.picx.exportImage(props.item.id, r.bytes, { format, quality, dir })
-      setDone({
-        path: out.path,
-        note: r.downscaled
-          ? `Exported at ${r.limit} px — the largest size this computer’s graphics can process.`
-          : null
-      })
+      let bytes = r.bytes
+      let note = r.downscaled
+        ? `Exported at ${r.limit} px — the largest size this computer’s graphics can process.`
+        : null
+      if (canEnlarge && enlarge > 1) {
+        const k = enlargeScale(r.width, r.height, enlarge)
+        if (k.scale > 1) bytes = await window.picx.enlargeImage(r.bytes, k.scale as 2 | 4)
+        if (k.capped)
+          note =
+            k.scale > 1
+              ? `Enlarged as much as fits (${k.scale}×).`
+              : 'This photo is too big to enlarge.'
+      }
+      const out = await window.picx.exportImage(props.item.id, bytes, { format, quality, dir })
+      setDone({ path: out.path, note })
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -98,6 +118,42 @@ export function ExportDialog(props: {
               <option value="webp">WebP</option>
             </select>
           </label>
+          {bigModel && (
+            <div className="field">
+              <label>
+                Enlarge{' '}
+                <select
+                  data-testid="export-enlarge"
+                  value={canEnlarge ? enlarge : 1}
+                  disabled={!canEnlarge}
+                  onChange={(e) => setEnlarge(Number(e.target.value) as 1 | 2 | 4)}
+                >
+                  <option value="1">None</option>
+                  <option value="2">2× (sharp)</option>
+                  <option value="4">4× (sharp)</option>
+                </select>
+              </label>
+              {!canEnlarge && (
+                <button
+                  className="ghost small ai-parts"
+                  data-testid="export-enlarge-download"
+                  disabled={bigModel.state.kind === 'downloading'}
+                  title={`Needs ${bigModel.entry.name} (${sizeText(bigModel.entry.bytes)}, ${bigModel.entry.licence})`}
+                  onClick={() => void window.picx.addModel(bigModel.entry.id)}
+                >
+                  Download
+                  <span className="badge">
+                    {bigModel.state.kind === 'downloading'
+                      ? `${Math.round(bigModel.state.fraction * 100)} %`
+                      : `↓ ${sizeText(bigModel.entry.bytes)}`}
+                  </span>
+                </button>
+              )}
+              {canEnlarge && enlarge > 1 && (
+                <span className="muted small-note">Takes a while for big photos.</span>
+              )}
+            </div>
+          )}
           <label className="field">
             Size
             <select

@@ -10,9 +10,14 @@ from .runner import CRASH_ERROR, Job, ModelsUnavailable, Runner
 
 EXIT_MODELS_BROKEN = 3
 from .store import Store
+from .aitools import colorize, erase, make_mask, upscale
 from .faces import face_spots
 from .models import Models
 from .stylize import stylize
+
+
+# Requests that take seconds (a model run on a whole photo): one at a time, on their own thread.
+STYLING_THREAD = ("stylize", "faces", "mask", "colorize", "erase", "upscale")
 
 
 class Server:
@@ -51,7 +56,7 @@ class Server:
         except (json.JSONDecodeError, AttributeError) as e:
             self.emit({"event": "error", "message": f"bad request: {e}"})
             return
-        if method in ("stylize", "faces"):
+        if method in STYLING_THREAD:
             with self.out_lock:
                 self.styling += 1
             self.style_jobs.put((rid, method, params))
@@ -111,6 +116,18 @@ class Server:
                     if self.face_models is None:
                         self.face_models = Models(self.models_dir)
                     result = {"faces": face_spots(str(p["photo"]), self.face_models)}
+                elif method == "mask":
+                    parts = [[int(c) for c in part] for part in p["parts"]]
+                    result = make_mask(str(p["photo"]), str(p["model"]), dict(p["recipe"]), parts, str(p["out"]))
+                elif method == "colorize":
+                    result = colorize(str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]))
+                elif method == "erase":
+                    result = erase(str(p["photo"]), str(p["model"]), dict(p["recipe"]), list(p["strokes"]), str(p["out"]))
+                elif method == "upscale":
+                    scale = int(p["scale"])
+                    if scale not in (2, 4):
+                        raise ValueError("scale must be 2 or 4")
+                    result = upscale(str(p["png"]), str(p["model"]), dict(p["recipe"]), scale, str(p["out"]))
                 else:
                     result = stylize(
                         str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]),

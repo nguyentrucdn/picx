@@ -1,12 +1,33 @@
 import { describe, expect, test } from 'vitest'
-import { BUILTIN_STYLES, isBuiltinStyle, parseCatalog, recipeSupported } from '../../src/shared/models'
+import {
+  BUILTIN_STYLES,
+  isBuiltinStyle,
+  parseCatalog,
+  partsOf,
+  recipeSupported
+} from '../../src/shared/models'
 
-const recipe = { layout: 'nhwc', range: '-1..1', channels: 'rgb', multiple: 32, fixed: null, maxSide: 1536 }
+const recipe = {
+  layout: 'nhwc',
+  range: '-1..1',
+  channels: 'rgb',
+  multiple: 32,
+  fixed: null,
+  maxSide: 1536
+}
 const entry = {
-  id: 'anime-hayao-v3', group: 'Anime films', name: 'Anime: Hayao', use: 'style',
-  url: 'https://example.com/a.onnx', bytes: 4012345, sha256: 'a'.repeat(64),
-  licence: 'Non-commercial', licenceUrl: 'https://example.com/l', sourceUrl: 'https://example.com/s',
-  sample: 'anime-hayao-v3.jpg', recipe
+  id: 'anime-hayao-v3',
+  group: 'Anime films',
+  name: 'Anime: Hayao',
+  use: 'style',
+  url: 'https://example.com/a.onnx',
+  bytes: 4012345,
+  sha256: 'a'.repeat(64),
+  licence: 'Non-commercial',
+  licenceUrl: 'https://example.com/l',
+  sourceUrl: 'https://example.com/s',
+  sample: 'anime-hayao-v3.jpg',
+  recipe
 }
 const good = { version: 1, models: [entry] }
 
@@ -24,11 +45,21 @@ describe('catalog', () => {
   })
 
   test('an entry with an unknown recipe parses but is not supported', () => {
-    const c = parseCatalog({ ...good, models: [{ ...entry, recipe: { ...recipe, layout: 'nwhc' } }] })!
+    const c = parseCatalog({
+      ...good,
+      models: [{ ...entry, recipe: { ...recipe, layout: 'nwhc' } }]
+    })!
     expect(c).not.toBeNull()
     expect(recipeSupported(c.models[0].recipe)).toBe(false)
     expect(recipeSupported(recipe)).toBe(true)
-    expect(recipeSupported({ ...recipe, styleImage: { size: 256 }, outRange: '0..255', fixed: [512, 512] })).toBe(true)
+    expect(
+      recipeSupported({
+        ...recipe,
+        styleImage: { size: 256 },
+        outRange: '0..255',
+        fixed: [512, 512]
+      })
+    ).toBe(true)
   })
 
   test('recipes with settings this picx does not know are not supported; the newer settings are', () => {
@@ -39,15 +70,57 @@ describe('catalog', () => {
   })
 
   test('keeps the optional updated date and note', () => {
-    const c = parseCatalog({ ...good, updated: '2026-12-10', models: [{ ...entry, note: 'Best on faces' }] })!
+    const c = parseCatalog({
+      ...good,
+      updated: '2026-12-10',
+      models: [{ ...entry, note: 'Best on faces' }]
+    })!
     expect(c.updated).toBe('2026-12-10')
     expect(c.models[0].note).toBe('Best on faces')
   })
 
   test('built-in styles', () => {
-    expect(BUILTIN_STYLES.map((s) => s.name)).toEqual(['Cartoon', 'Sketch', 'Oil paint', 'Comic dots', 'Pixel art'])
+    expect(BUILTIN_STYLES.map((s) => s.name)).toEqual([
+      'Cartoon',
+      'Sketch',
+      'Oil paint',
+      'Comic dots',
+      'Pixel art'
+    ])
     expect(isBuiltinStyle('fx-oil')).toBe(true)
     expect(isBuiltinStyle('anime-hayao-v3')).toBe(false)
+  })
+})
+
+describe('AI tool models', () => {
+  test('a recipe with output and scale is supported; unknown output values are not', () => {
+    for (const output of ['image', 'classes', 'alpha', 'ab'])
+      expect(recipeSupported({ ...recipe, output })).toBe(true)
+    expect(recipeSupported({ ...recipe, output: 'depth' })).toBe(false)
+    expect(recipeSupported({ ...recipe, scale: 4 })).toBe(true)
+    expect(recipeSupported({ ...recipe, scale: 2 })).toBe(true)
+    expect(recipeSupported({ ...recipe, scale: 3 })).toBe(false)
+    expect(recipeSupported({ ...recipe, output: 'alpha', sigmoid: true })).toBe(true)
+    expect(recipeSupported({ ...recipe, sigmoid: 'yes' })).toBe(false)
+  })
+
+  test('parts are read only for mask models', () => {
+    const parts = [
+      { id: 'sky', name: 'Sky', classes: [2] },
+      { id: 'bad id', name: 'X', classes: [1] },
+      { id: 'water', name: 'Water', classes: [21, 26, 60] },
+      { id: 'none', name: 'None', classes: [] }
+    ]
+    const c = parseCatalog({
+      ...good,
+      models: [
+        { ...entry, use: 'mask', parts },
+        { ...entry, id: 'lama', use: 'erase', parts }
+      ]
+    })!
+    expect(partsOf(c.models[0]).map((p) => p.id)).toEqual(['sky', 'water'])
+    expect(partsOf(c.models[1])).toEqual([])
+    expect(partsOf(entry as never)).toEqual([])
   })
 })
 

@@ -13,7 +13,9 @@ describe('autoLook', () => {
   test('a good photo is left almost alone', () => {
     const l = autoLook(ramp(0.01, 0.99))
     expect(Math.abs(l.exposure ?? 0)).toBeLessThan(0.15)
-    expect([l.whites ?? 0, l.blacks ?? 0, l.temperature ?? 0, l.tint ?? 0].every((v) => Math.abs(v) < 5)).toBe(true)
+    expect(
+      [l.whites ?? 0, l.blacks ?? 0, l.temperature ?? 0, l.tint ?? 0].every((v) => Math.abs(v) < 5)
+    ).toBe(true)
   })
   test('too dark gets brighter, too bright gets darker, within reason', () => {
     expect(autoLook(ramp(0, 0.4)).exposure).toBeGreaterThan(0.3)
@@ -38,7 +40,14 @@ describe('autoLook', () => {
 })
 
 test('a look is applied without touching the crop and rotation', () => {
-  const p = normalizeEdits({ exposure: 1, rotate90: 1, straighten: 3, flipH: true, crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, preset: 'vivid' })
+  const p = normalizeEdits({
+    exposure: 1,
+    rotate90: 1,
+    straighten: 3,
+    flipH: true,
+    crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 },
+    preset: 'vivid'
+  })
   const q = withLook(p, { contrast: 20 })
   expect(q).toEqual({ ...p, exposure: 0, contrast: 20, preset: null })
   expect(sameLook(lookOf(q), { contrast: 20 })).toBe(true)

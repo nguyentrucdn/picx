@@ -13,9 +13,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from picx_engine.aitools import colorize, erase, make_mask, upscale  # noqa: E402
 from picx_engine.stylize import stylize  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,11 +31,45 @@ def fetch(url: str, dest: Path) -> bytes:
     return dest.read_bytes()
 
 
+def run(m: dict, model: Path, photo: Path, dest: Path, style_photo: Path) -> None:
+    """Run the model on the photo as picx would, and write a picture of the result to look at."""
+    r, use = m["recipe"], m["use"]
+    shown = ImageOps.exif_transpose(Image.open(photo)).convert("RGB")
+    if use == "style":
+        stylize(str(photo), str(model), r, str(dest), str(style_photo) if r.get("styleImage") else None)
+    elif use == "mask":
+        # every part, each in its own colour
+        out = shown.copy()
+        for i, part in enumerate(m.get("parts", [])):
+            make_mask(str(photo), str(model), r, [part["classes"]], str(dest))
+            mask = Image.open(dest).resize(shown.size)
+            hue = Image.new("RGB", shown.size, [(255, 40, 40), (40, 200, 60), (60, 90, 255), (255, 200, 0), (200, 60, 255), (0, 210, 210)][i % 6])
+            out = Image.composite(Image.blend(out, hue, 0.5), out, mask.point(lambda v: v // 2))
+        out.save(dest)
+    elif use == "colorize":
+        grey = dest.with_suffix(".grey.jpg")
+        shown.convert("L").save(grey)
+        colorize(str(grey), str(model), r, str(dest))
+    elif use == "erase":
+        # a stroke across the upper middle of the picture
+        stroke = {"pts": [[0.45, 0.3], [0.55, 0.3]], "r": 0.03, "amount": 1}
+        box = erase(str(photo), str(model), r, [stroke], str(dest))
+        patch = Image.open(dest)
+        shown.paste(patch, (round(box["x"] * shown.width), round(box["y"] * shown.height)), patch)
+        shown.save(dest)
+    elif use == "upscale":
+        w, h = shown.size
+        crop = dest.with_suffix(".crop.png")
+        shown.crop((w // 2 - 80, h // 3 - 80, w // 2 + 80, h // 3 + 80)).save(crop)
+        upscale(str(crop), str(model), r, 4, str(dest))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--photos", nargs="*", default=[])
     ap.add_argument("--fill", action="store_true")
+    ap.add_argument("--only", nargs="*", default=[], help="model ids to check (default: all)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -43,6 +78,8 @@ def main() -> int:
     rows: list[tuple[str, list[Path]]] = []
     ok = True
     for m in cat["models"]:
+        if a.only and m["id"] not in a.only:
+            continue
         data = fetch(m["url"], out / f"{m['id']}.onnx")
         sha = hashlib.sha256(data).hexdigest()
         if a.fill and set(m["sha256"]) == {"0"}:
@@ -53,7 +90,7 @@ def main() -> int:
         for i, p in enumerate(photos):
             dest = out / f"{m['id']}-{i}.png"
             try:
-                stylize(str(p), str(out / f"{m['id']}.onnx"), m["recipe"], str(dest), str(photos[0]) if m["recipe"].get("styleImage") else None)
+                run(m, out / f"{m['id']}.onnx", p, dest, photos[0])
                 results.append(dest)
             except Exception as e:  # noqa: BLE001
                 ok = False

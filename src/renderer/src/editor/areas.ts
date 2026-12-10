@@ -1,6 +1,11 @@
 import type { Area } from '@shared/edits'
 
-export const KIND_NAME = { gradient: 'Gradient', radial: 'Radial', brush: 'Brush' } as const
+export const KIND_NAME = {
+  gradient: 'Gradient',
+  radial: 'Radial',
+  brush: 'Brush',
+  ai: 'Part'
+} as const
 
 export interface BrushState {
   mode: 'add' | 'remove' | null
@@ -9,11 +14,16 @@ export interface BrushState {
 }
 
 /** A new area of this kind, placed where it is most often wanted (a gradient over the sky, a circle in the middle). */
-export function newArea(kind: Area['kind'], areas: Area[]): Area {
+export function newArea(
+  kind: Area['kind'],
+  areas: Area[],
+  ai?: { model: string; parts: string[]; name: string }
+): Area {
   const n = areas.filter((a) => a.kind === kind).length + 1
   return {
     id: `a${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`,
-    name: `${KIND_NAME[kind]} ${n}`,
+    name: ai ? ai.name : `${KIND_NAME[kind]} ${n}`,
+    ...(ai ? { ai: { model: ai.model, parts: ai.parts } } : {}),
     kind,
     hidden: false,
     invert: false,
