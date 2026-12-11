@@ -116,6 +116,14 @@ export async function loadDeblurred(target: string | null): Promise<AiLoad | nul
   return r
 }
 
+/** The photo's faces restored (transparent elsewhere); made by the engine the first time (seconds). */
+export async function loadRestored(target: string | null): Promise<AiLoad | null> {
+  if (!target) return null
+  const r = await load(`picx://restored/${target}`)
+  delete r.res
+  return r
+}
+
 /** Edits that need the depth model's picture. */
 export const needsDepth = (p: EditParams): boolean =>
   p.haze !== 0 || p.lensBlur.amount > 0 || p.areas.some((a) => a.kind === 'depth' && !a.hidden)
@@ -162,24 +170,26 @@ export async function prepareAi(
   target: string | null,
   p: EditParams
 ): Promise<() => void> {
-  const [masks, erased, colour, depth, sharp, photos] = await Promise.all([
+  const [masks, erased, colour, depth, sharp, photos, faces] = await Promise.all([
     loadMasks(target, p),
     loadErasures(target, p),
     loadColorized(target, p),
     needsDepth(p) ? loadDepth(target) : null,
     p.deblur > 0 ? loadDeblurred(target) : null,
-    Promise.all(replacePhotosOf(p).map(async (m) => [m, await loadReplacePhoto(m)] as const))
+    Promise.all(replacePhotosOf(p).map(async (m) => [m, await loadReplacePhoto(m)] as const)),
+    p.restore > 0 ? loadRestored(target) : null
   ])
   for (const [area, img] of masks) r.setAreaMask(area, img)
   for (const [e, patch] of erased) r.setErasure(e, patch)
   if (colour && 'image' in colour) r.setColorized(colour.image)
   if (depth && 'image' in depth) r.setDepth(depth.image)
   if (sharp && 'image' in sharp) r.setDeblurred(sharp.image)
+  if (faces && 'image' in faces) r.setRestored(faces.image)
   for (const [m, img] of photos) if ('image' in img) r.setReplacePhoto(m, img.image)
   return () => {
     for (const img of masks.values()) img.close()
     for (const x of erased.values()) x.image.close()
-    for (const x of [colour, depth, sharp]) if (x && 'image' in x) x.image.close()
+    for (const x of [colour, depth, sharp, faces]) if (x && 'image' in x) x.image.close()
     for (const [, img] of photos) if ('image' in img) img.image.close()
   }
 }

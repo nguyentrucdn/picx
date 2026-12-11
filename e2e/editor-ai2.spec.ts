@@ -7,7 +7,7 @@ import {
 } from '@playwright/test'
 import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
-import { mkdir, mkdtemp, readFile, writeFile } from 'fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'fs/promises'
 import { createServer, type Server } from 'http'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
@@ -29,6 +29,7 @@ let id: number
  * `select`: EfficientSAM's shape; three candidates (the bright half, everything, nothing) scored 0.9, 0.1, 0.5.
  * `depth`: nearness as Depth Anything gives it: the brightest channel (the light half, and the red dot on it, are near).
  * `shake`: makes every picture half as bright plus a quarter.
+ * `restore`: gives back a black face. `faceparts`: face parsing's shape, with every place of a face "upper lip".
  */
 function makeModels(out: string): void {
   const py = `
@@ -59,6 +60,9 @@ save("select", nodes, ins, outs, [c("half", 0.5), c("ten", 10.0), c("zero", 0.0)
      helper.make_tensor("ax0", TensorProto.INT64, [1], [0]), helper.make_tensor("scores", TensorProto.FLOAT, [1, 1, 3], [0.9, 0.1, 0.5])])
 save("depth", [helper.make_node("ReduceMax", ["x"], ["y"], axes=[1], keepdims=0)], [x], y)
 save("shake", [helper.make_node("Mul", ["x", "half"], ["h"]), helper.make_node("Add", ["h", "quarter"], ["y"])], [x], y, [c("half", 0.5), c("quarter", 0.25)])
+save("restore", [helper.make_node("Mul", ["x", "zero"], ["z"]), helper.make_node("Sub", ["z", "one"], ["y"])], [x], y, [c("zero", 0.0), c("one", 1.0)])
+cls = helper.make_tensor("cls", TensorProto.FLOAT, [1, 19, 1, 1], [1.0 if i == 11 else 0.0 for i in range(19)])
+save("faceparts", [helper.make_node("AveragePool", ["x"], ["p"], kernel_shape=[4, 4], strides=[4, 4]), helper.make_node("ReduceMean", ["p"], ["m"], axes=[1], keepdims=1), helper.make_node("Mul", ["m", "zero"], ["z"]), helper.make_node("Add", ["z", "cls"], ["y"])], [x], y, [c("zero", 0.0), cls])
 `
   execFileSync('uv', ['run', '--project', 'engine', 'python', '-c', py, out])
 }
@@ -87,7 +91,7 @@ test.beforeAll(async () => {
   makeModels(dir)
   server = createServer(async (req, res) => {
     const name = req.url?.slice(1)
-    if (['select.onnx', 'depth.onnx', 'shake.onnx'].includes(name ?? ''))
+    if (['select.onnx', 'depth.onnx', 'shake.onnx', 'restore.onnx', 'faceparts.onnx'].includes(name ?? ''))
       return void res.end(await readFile(join(dir, name!)))
     res.writeHead(404).end()
   })
@@ -97,7 +101,22 @@ test.beforeAll(async () => {
   const models = [
     await entry('select', 'select', { multiple: 1, fixed: [64, 64], maxSide: 64 }),
     await entry('depth', 'depth', { multiple: 14, maxSide: 98 }),
-    await entry('shake', 'deblur', { multiple: 8, maxSide: 256 })
+    await entry('shake', 'deblur', { multiple: 8, maxSide: 256 }),
+    await entry('restore', 'restore', { range: '-1..1', multiple: 1, fixed: [512, 512], maxSide: 512 }),
+    {
+      ...(await entry('faceparts', 'mask', {
+        norm: 'imagenet',
+        multiple: 1,
+        fixed: [512, 512],
+        maxSide: 512,
+        output: 'classes',
+        faces: true
+      })),
+      parts: [
+        { id: 'lips', name: 'Lips', classes: [11, 12] },
+        { id: 'teeth', name: 'Teeth and mouth', classes: [10] }
+      ]
+    }
   ]
   await writeFile(join(bundled, 'catalog.json'), JSON.stringify({ version: 1, models }))
   lib = await mkdtemp(join(tmpdir(), 'picx-ai2-lib-'))
@@ -124,6 +143,7 @@ test.beforeAll(async () => {
     ])
     .png()
     .toFile(join(lib, 'halves.png'))
+  await copyFile(resolve('engine/tests/fixtures/face.jpg'), join(lib, 'face.jpg')) // NASA, public domain
   // a plain blue "sky", to show in an area
   await sharp({
     create: { width: 200, height: 100, channels: 3, background: { r: 40, g: 90, b: 230 } }
@@ -374,3 +394,49 @@ test('export includes depth effects and fixed shake', async () => {
   expect(await px(200)).toBeGreaterThan(110) // fog on the far half
   await done()
 })
+
+// --- portrait tools ------------------------------------------------------------------------------------------------
+const openFace = async (): Promise<void> => {
+  if (await win.getByTestId('editor').isVisible()) await done()
+  if (await win.getByTestId('viewer').isVisible()) await win.keyboard.press('Escape')
+  const faceId = await win.evaluate(() =>
+    window.picx.queryMedia({ sort: 'taken_desc' }, 0, 10).then((r) => r.find((m) => m.name === 'face.jpg')!.id)
+  )
+  await win.locator(`[data-testid="tile"][data-id="${faceId}"]`).dblclick()
+  await win.getByTestId('edit').click()
+  await expect(win.getByTestId('editor-canvas')).toBeVisible()
+}
+/** The middle of the photo (the face) and a corner (none). */
+const middle = (): ReturnType<typeof sample> => sample(0.4, 0.3, 0.6, 0.5)
+const corner = (): ReturnType<typeof sample> => sample(0.01, 0.01, 0.06, 0.06)
+
+test('restore faces: only the face changes, as strongly as asked', async () => {
+  await openFace()
+  await openDetail()
+  const before = { middle: await middle(), corner: await corner() }
+  await need('fake-restore', 'restore-download')
+  await panel().getByTestId('slider-restore').locator('input').fill('100')
+  await expect.poll(async () => (await middle()).luma, { timeout: 30_000 }).toBeLessThan(before.middle.luma - 40)
+  expect(Math.abs((await corner()).luma - before.corner.luma)).toBeLessThan(4)
+  const full = (await middle()).luma
+  await panel().getByTestId('slider-restore').locator('input').fill('40')
+  await expect.poll(async () => (await middle()).luma).toBeGreaterThan(full + 15)
+  await panel().getByTestId('slider-restore').locator('input').fill('0')
+  await expect.poll(async () => Math.abs((await middle()).luma - before.middle.luma)).toBeLessThan(4)
+})
+
+test('face parts: lips from the More parts menu, with smoothing, on the face only', async () => {
+  await tab('Areas')
+  await panel().getByLabel('More parts').selectOption({ label: 'Lips' })
+  await ready('fake-faceparts')
+  await expect(panel().getByTestId('area-name')).toHaveText('Lips')
+  await expect(panel().getByTestId('area-finding')).toHaveCount(0, { timeout: 30_000 })
+  const before = { middle: await middle(), corner: await corner() }
+  await panel().getByTestId('area-exposure').locator('input').fill('-150')
+  await expect.poll(async () => (await middle()).luma).toBeLessThan(before.middle.luma - 15)
+  expect(Math.abs((await corner()).luma - before.corner.luma)).toBeLessThan(4)
+  await expect(panel().getByTestId('area-smooth')).toBeVisible()
+  await panel().getByTestId('area-smooth').locator('input').fill('100')
+  await done()
+})
+

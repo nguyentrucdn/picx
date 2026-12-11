@@ -554,4 +554,16 @@ describe('project 3 fields', () => {
     expect(old.lensBlur).toEqual({ amount: 0, focus: 0 })
     expect([old.haze, old.deblur]).toEqual([0, 0])
   })
+
+  test('restore faces is part of the look; smoothing is an area adjustment from 0 to 100', () => {
+    const p = normalizeEdits({
+      restore: 170,
+      areas: [ai({ adjust: { smooth: 150, exposure: 5, contrast: -500 } }), ai({ id: 'b', adjust: { smooth: -20 } })]
+    })
+    expect(p.restore).toBe(100)
+    expect(lookOf(p).restore).toBe(100)
+    expect(p.areas[0].adjust).toEqual({ smooth: 100, exposure: 3, contrast: -100 })
+    expect(p.areas[1].adjust).toEqual({ smooth: 0 })
+    expect(normalizeEdits({}).restore).toBe(0)
+  })
 })

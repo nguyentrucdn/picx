@@ -72,8 +72,22 @@ export const AREA_ADJUST = [
   'temperature',
   'tint',
   'saturation',
-  'clarity'
+  'clarity',
+  'smooth'
 ] as const
+/** Area adjustments' ranges, where they differ from the photo's own (RANGES). */
+export const AREA_RANGES: Record<AreaAdjust, readonly [number, number]> = {
+  exposure: [-3, 3],
+  contrast: [-100, 100],
+  highlights: [-100, 100],
+  shadows: [-100, 100],
+  temperature: [-100, 100],
+  tint: [-100, 100],
+  saturation: [-100, 100],
+  clarity: [-100, 100],
+  /** Soften skin: smooth fine detail, keep edges (eyes, mouth). */
+  smooth: [0, 100]
+}
 export type AreaAdjust = (typeof AREA_ADJUST)[number]
 /** A part of the photo with its own adjustments. Coordinates are 0–1 of the original photo, like retouching. */
 export interface Area {
@@ -169,6 +183,8 @@ export interface EditParams {
   haze: number
   /** Fix camera shake with an AI model, this strong. */
   deblur: number
+  /** Restore faces with an AI model, this strong. */
+  restore: number
   lensBlur: LensBlur
   rotate90: 0 | 1 | 2 | 3
   straighten: number
@@ -212,6 +228,7 @@ export const DEFAULT_EDITS: EditParams = {
   colorize: 0,
   haze: 0,
   deblur: 0,
+  restore: 0,
   lensBlur: { amount: 0, focus: 0 },
   rotate90: 0,
   straighten: 0,
@@ -255,6 +272,8 @@ export const RANGES = {
   haze: [-100, 100],
   /** Fix camera shake with an AI model, this strong. */
   deblur: [0, 100],
+  /** Restore faces with an AI model, this strong. */
+  restore: [0, 100],
   straighten: [-45, 45],
   perspV: [-100, 100],
   perspH: [-100, 100]
@@ -506,7 +525,7 @@ function normalizeArea(a: Record<string, unknown>): Area | null {
   for (const k of AREA_ADJUST) {
     const v = o(a.adjust)[k]
     if (typeof v === 'number' && Number.isFinite(v) && v !== 0)
-      adjust[k] = clamp(v, RANGES[k][0], RANGES[k][1])
+      adjust[k] = clamp(v, AREA_RANGES[k][0], AREA_RANGES[k][1])
   }
   const strokes = o(a.strokes)
   return {

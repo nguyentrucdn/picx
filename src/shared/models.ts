@@ -6,7 +6,8 @@
 /**
  * style: restyle a photo. mask: find parts of it. erase: fill in what is brushed over. colorize: colour a grey photo.
  * upscale: enlarge. select: find the thing under clicked points (Tap to select). depth: how near each place is.
- * deblur: fix camera shake. text: read words in photos (with `extra`, the second model: the reader).
+ * deblur: fix camera shake. text: read words in photos (with `extra`, the second model: the reader). restore:
+ * restore faces.
  */
 export type ModelUse =
   | 'style'
@@ -18,6 +19,7 @@ export type ModelUse =
   | 'depth'
   | 'deblur'
   | 'text'
+  | 'restore'
 export type Range = '0..1' | '-1..1' | '0..255'
 
 /** How a picture goes into the model and comes out of it. Only these values are understood. */
@@ -53,6 +55,8 @@ export interface Recipe {
   scale?: 2 | 4
   /** An 'alpha' output is raw scores: turned into 0–1 by the logistic function. */
   sigmoid?: boolean
+  /** A model of aligned faces (face parts): each face is found, aligned, and given to it on its own. */
+  faces?: boolean
   /** A text reader's characters, in the order of its outputs (after "nothing"; a space is added at the end). */
   charset?: string
 }
@@ -79,7 +83,8 @@ const RECIPE_KEYS = [
   'output',
   'scale',
   'sigmoid',
-  'charset'
+  'charset',
+  'faces'
 ]
 
 export interface ModelEntry {
@@ -136,7 +141,8 @@ const USES: ModelUse[] = [
   'select',
   'depth',
   'deblur',
-  'text'
+  'text',
+  'restore'
 ]
 const RANGES: Range[] = ['0..1', '-1..1', '0..255']
 
@@ -167,6 +173,7 @@ export function recipeSupported(r: unknown): r is Recipe {
   if (r.scale !== undefined && r.scale !== 2 && r.scale !== 4) return false
   if (r.sigmoid !== undefined && typeof r.sigmoid !== 'boolean') return false
   if (r.charset !== undefined && !str(r.charset, 5000)) return false
+  if (r.faces !== undefined && typeof r.faces !== 'boolean') return false
   if (r.layout !== 'nchw' && r.layout !== 'nhwc') return false
   if (!RANGES.includes(r.range as Range)) return false
   if (r.outRange !== undefined && !RANGES.includes(r.outRange as Range)) return false

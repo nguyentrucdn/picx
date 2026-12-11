@@ -43,6 +43,7 @@ import {
   loadColorized,
   loadDeblurred,
   loadDepth,
+  loadRestored,
   loadErasure,
   loadMask,
   loadReplacePhoto,
@@ -337,6 +338,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       if (colorized.current.image) r.setColorized(colorized.current.image)
       if (depthPic.image.current) r.setDepth(depthPic.image.current)
       if (sharpPic.image.current) r.setDeblurred(sharpPic.image.current)
+      if (facePic.image.current) r.setRestored(facePic.image.current)
       for (const [m, x] of replacePics.current) if (x.image) r.setReplacePhoto(m, x.image)
       renderer.current = r
       setLost(false)
@@ -541,6 +543,8 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     readyOf(use) ?? models.find((m) => m.listed && m.supported && m.entry.use === use) ?? null
   const depthModel = offerOf('depth')
   const sharpModel = offerOf('deblur')
+  const faceModel = offerOf('restore')
+  const faceKey = params.restore > 0 && readyOf('restore') ? readyOf('restore')!.entry.id : ''
   const depthKey = needsDepth(params) && readyOf('depth') ? readyOf('depth')!.entry.id : ''
   const sharpKey = params.deblur > 0 && readyOf('deblur') ? readyOf('deblur')!.entry.id : ''
   const depthPic = useAiPicture(depthKey, styleTo, () => loadDepth(styleTo), {
@@ -553,7 +557,12 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     ready: () => bump((n) => n + 1),
     failed: () => showNote('Shake couldn’t be fixed on this photo')
   })
-  const making = { depth: depthPic.making, deblur: sharpPic.making }
+  const facePic = useAiPicture(faceKey, styleTo, () => loadRestored(styleTo), {
+    give: (img) => renderer.current?.setRestored(img),
+    ready: () => bump((n) => n + 1),
+    failed: () => showNote('Faces couldn’t be restored on this photo')
+  })
+  const making = { depth: depthPic.making, deblur: sharpPic.making, restore: facePic.making }
 
   // Other library photos shown in areas (Replace › Photo), by media id.
   const replacePics = useRef(new Map<number, { image: ImageBitmap | null }>())
@@ -1078,6 +1087,22 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                       model={depthModel}
                       what="Clear haze, or add mist, in the distance"
                       testId="haze-download"
+                    />
+                  ))}
+                {faceModel &&
+                  (faceModel.state.kind === 'ready' ? (
+                    <Slider
+                      name="restore"
+                      label={making.restore ? 'Restore faces (finding faces…)' : 'Restore faces'}
+                      value={params.restore}
+                      onChange={(v) => setAdjust('restore', v)}
+                      onCommit={commit}
+                    />
+                  ) : (
+                    <DownloadRow
+                      model={faceModel}
+                      what="Restore faces in old, blurry or small photos"
+                      testId="restore-download"
                     />
                   ))}
                 {sharpModel &&

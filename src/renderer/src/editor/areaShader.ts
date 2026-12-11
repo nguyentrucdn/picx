@@ -35,6 +35,7 @@ uniform float u_temp;
 uniform float u_tint;
 uniform float u_saturation;
 uniform float u_clarity;
+uniform float u_smooth;      // 0–1: soften fine detail toward u_blurred, keeping edges
 uniform bool u_overlay;       // tint the area red, to show where it is
 in vec2 v_uv;
 out vec4 outColor;
@@ -90,7 +91,13 @@ void main() {
   m = clamp(max(m, brush.r) * (1.0 - brush.g), 0.0, 1.0);
   if (m <= 0.0) { outColor = cp; return; }
 
-  vec3 a = u_hasBlur ? texture(u_blurred, here).rgb : c;
+  vec3 a = u_hasBlur && u_smooth <= 0.0 ? texture(u_blurred, here).rgb : c;
+  if (u_smooth > 0.0 && u_hasBlur) {
+    // skin: the blurred picture where it differs only a little (pores, small marks), not across edges (eyes, lips)
+    vec3 soft = texture(u_blurred, here).rgb;
+    float diff = distance(c, soft);
+    a = mix(c, soft, u_smooth * (1.0 - smoothstep(0.04, 0.16, diff)));
+  }
   // another photo: the area's adjustments then work on it (to match its light to this photo's)
   if (u_replaceMode == 3) a = texture(u_replaceImg, v_uv * u_cover.xy + u_cover.zw).rgb;
   if (u_clarity != 0.0 && u_replaceMode != 3) {

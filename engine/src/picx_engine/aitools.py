@@ -436,3 +436,121 @@ def read_text(photo: str, det_model: str, rec_model: str, recipe: dict) -> dict:
             lines.append({"text": text, "score": round(score, 3), "box": [l / w, t / h, (r - l) / w, (b - t) / h]})
     lines.sort(key=lambda x: (round(x["box"][1] * 20), x["box"][0]))
     return {"text": "\n".join(x["text"] for x in lines), "lines": lines}
+
+
+# --- faces: restore, find their parts ---------------------------------------------------------------------------------
+# Where the eyes, nose and mouth corners of a face go in a 512 × 512 crop (FFHQ's alignment, which GFPGAN and
+# CelebAMask-HQ face parsing both expect: the face in the middle, with hair, ears and chin around it).
+FFHQ_512 = np.array(
+    [[192.98138, 239.94708], [318.90277, 240.1936], [256.63416, 314.01935], [201.26117, 371.41043], [313.08905, 371.15118]]
+)
+FACE_CROP = 512
+FACE_MIN_PX = 12  # faces narrower than this (pixels) are left alone
+RESTORE_OUT_MAX = 4096
+
+
+def _to_crop(points: np.ndarray) -> np.ndarray:
+    """The 3 × 3 rotation + scale + shift taking a face's five points (photo pixels) to FFHQ_512."""
+    x, y = points[:, 0].astype(np.float64), points[:, 1].astype(np.float64)
+    one, zero = np.ones(len(x)), np.zeros(len(x))
+    m = np.concatenate([np.stack([x, -y, one, zero], 1), np.stack([y, x, zero, one], 1)])
+    a, b, c, d = np.linalg.lstsq(m, np.concatenate([FFHQ_512[:, 0], FFHQ_512[:, 1]]), rcond=None)[0]
+    return np.array([[a, -b, c], [b, a, d], [0, 0, 1]])
+
+
+def _warp(im: Image.Image, to_out: np.ndarray, size: tuple[int, int]) -> Image.Image:
+    """`im` drawn through `to_out` (3 × 3, from its pixels to the result's) into a picture of `size`."""
+    # PIL wants, for each result pixel, where to read: the inverse, between pixel centres
+    shift = np.array([[1, 0, 0.5], [0, 1, 0.5], [0, 0, 1]])
+    k = np.linalg.inv(shift) @ np.linalg.inv(to_out) @ shift
+    return im.transform(size, Image.Transform.AFFINE, tuple(k[:2].ravel()), Image.Resampling.BILINEAR)
+
+
+def _faces(im: Image.Image, detect) -> list[np.ndarray]:
+    """Each face's five points (photo pixels), biggest first; faces too small to work on are left out."""
+    return [d[4:14].reshape(5, 2) for d in detect(np.asarray(im)) if d[2] >= FACE_MIN_PX]
+
+
+def _paste_back(canvas: np.ndarray, crop: np.ndarray, to_crop: np.ndarray, combine) -> None:
+    """Put a picture made in a face's crop (H × W or H × W × C, FACE_CROP square) back where the face is on `canvas`,
+    combining with what is there by `combine(old, new)`, only over the part of the photo the crop covers."""
+    h, w = canvas.shape[:2]
+    corners = np.linalg.inv(to_crop) @ np.array([[0, FACE_CROP, 0, FACE_CROP], [0, 0, FACE_CROP, FACE_CROP], [1, 1, 1, 1]])
+    x0, y0 = max(0, int(np.floor(corners[0].min()))), max(0, int(np.floor(corners[1].min())))
+    x1, y1 = min(w, int(np.ceil(corners[0].max()))), min(h, int(np.ceil(corners[1].max())))
+    if x1 <= x0 or y1 <= y0:
+        return
+    # from the region's pixels to the crop's
+    region_to_crop = to_crop @ np.array([[1, 0, x0], [0, 1, y0], [0, 0, 1]])
+    chans = [crop] if crop.ndim == 2 else [crop[..., i] for i in range(crop.shape[2])]
+    back = [np.asarray(_warp(Image.fromarray(c.astype(np.float32), "F"), np.linalg.inv(region_to_crop), (x1 - x0, y1 - y0))) for c in chans]
+    new = back[0] if crop.ndim == 2 else np.stack(back, -1)
+    canvas[y0:y1, x0:x1] = combine(canvas[y0:y1, x0:x1], new)
+
+
+def _crop_mask() -> np.ndarray:
+    """Where a restored face replaces the photo, in its crop: all but a soft border."""
+    m = Image.new("L", (FACE_CROP, FACE_CROP), 0)
+    ImageDraw.Draw(m).rectangle((40, 40, FACE_CROP - 40, FACE_CROP - 40), fill=255)
+    return np.asarray(m.filter(ImageFilter.GaussianBlur(20)), np.float32) / 255.0
+
+
+def _crop_fade() -> np.ndarray:
+    """1 inside a face's crop, fading to 0 over its outer 24 pixels."""
+    m = Image.new("L", (FACE_CROP, FACE_CROP), 0)
+    ImageDraw.Draw(m).rectangle((16, 16, FACE_CROP - 16, FACE_CROP - 16), fill=255)
+    return np.asarray(m.filter(ImageFilter.GaussianBlur(8)), np.float32) / 255.0
+
+
+def restore_faces(photo: str, model: str, recipe: dict, out: str, detect) -> dict:
+    """Write the photo's faces restored (GFPGAN: an aligned 512 × 512 face in and out, −1..1) as an RGBA PNG the
+    photo's size (at most RESTORE_OUT_MAX): the restored faces, with a soft edge, and transparent everywhere else."""
+    sess = _session(model)
+    im = _load(photo)
+    s = min(1.0, RESTORE_OUT_MAX / max(im.width, im.height))
+    if s < 1:
+        im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.Resampling.LANCZOS)
+    canvas = np.zeros((im.height, im.width, 4), np.float32)
+    inp = sess.get_inputs()[0]
+    found = _faces(im, detect)
+    edge = _crop_mask()
+    for pts in found:
+        to_crop = _to_crop(pts)
+        crop = _warp(im, to_crop, (FACE_CROP, FACE_CROP))
+        y = np.asarray(sess.run(None, {inp.name: _to_input(crop, recipe, inp.type)})[0], np.float32)
+        face = np.asarray(_from_output(y, recipe), np.float32)
+        rgba = np.concatenate([face, edge[..., None] * 255.0], -1)
+
+        def over(old: np.ndarray, new: np.ndarray) -> np.ndarray:
+            a = new[..., 3:] / 255.0
+            out_a = a + old[..., 3:] / 255.0 * (1 - a)
+            rgb = (new[..., :3] * a + old[..., :3] * (old[..., 3:] / 255.0) * (1 - a)) / np.maximum(out_a, 1e-6)
+            return np.concatenate([rgb, out_a * 255.0], -1)
+
+        _paste_back(canvas, rgba, to_crop, over)
+    _save(Image.fromarray(np.clip(np.rint(canvas), 0, 255).astype(np.uint8), "RGBA"), out)
+    return {"faces": len(found), "width": im.width, "height": im.height}
+
+
+def face_parts_mask(photo: str, model: str, recipe: dict, parts: list[list[int]], out: str, detect) -> dict:
+    """Like make_mask, for a model trained on aligned faces (CelebAMask-HQ parsing): each face is cut out and aligned,
+    its parts found, and put back; elsewhere the mask is black."""
+    sess = _session(model)
+    im = _load(photo)
+    s = min(1.0, MASK_MAX_SIDE / max(im.width, im.height))
+    w, h = max(1, round(im.width * s)), max(1, round(im.height * s))
+    canvas = np.zeros((h, w), np.float32)
+    classes = sorted({int(c) for p in parts for c in p})
+    inp = sess.get_inputs()[0]
+    found = _faces(im, detect)
+    for pts in found:
+        to_crop = _to_crop(pts)
+        crop = _warp(im, to_crop, (FACE_CROP, FACE_CROP))
+        y = _run(sess, crop, recipe)  # h × w × classes, at the model's own (smaller) size
+        best = np.argmax(y, axis=2)
+        small = Image.fromarray((np.isin(best, classes) * 255).astype(np.uint8), "L")
+        m = np.asarray(small.resize((FACE_CROP, FACE_CROP), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(2)), np.float32) / 255.0
+        m *= _crop_fade()  # long hair or a neck going past the crop: fades out rather than stopping in a line
+        _paste_back(canvas, m, _to_crop(pts * s), np.maximum)
+    _save(Image.fromarray(np.clip(np.rint(canvas * 255), 0, 255).astype(np.uint8), "L"), out)
+    return {"faces": len(found), "width": w, "height": h}

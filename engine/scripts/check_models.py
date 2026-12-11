@@ -17,7 +17,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from picx_engine.aitools import colorize, deblur, depth, erase, make_mask, read_text, select, upscale  # noqa: E402
+from picx_engine.aitools import (  # noqa: E402
+    colorize, deblur, depth, erase, face_parts_mask, make_mask, read_text, restore_faces, select, upscale,
+)
+from picx_engine.models import Models  # noqa: E402
 from picx_engine.stylize import stylize  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +35,17 @@ def fetch(url: str, dest: Path) -> bytes:
     return dest.read_bytes()
 
 
+_face_models = None
+
+
+def _faces() -> Models:
+    """picx's bundled face detector, loaded once."""
+    global _face_models
+    if _face_models is None:
+        _face_models = Models(str(ROOT / "engine" / "models"))
+    return _face_models
+
+
 def run(m: dict, model: Path, photo: Path, dest: Path, style_photo: Path) -> None:
     """Run the model on the photo as picx would, and write a picture of the result to look at."""
     r, use = m["recipe"], m["use"]
@@ -42,7 +56,10 @@ def run(m: dict, model: Path, photo: Path, dest: Path, style_photo: Path) -> Non
         # every part, each in its own colour
         out = shown.copy()
         for i, part in enumerate(m.get("parts", [])):
-            make_mask(str(photo), str(model), r, [part["classes"]], str(dest))
+            if r.get("faces"):
+                face_parts_mask(str(photo), str(model), r, [part["classes"]], str(dest), _faces().detect)
+            else:
+                make_mask(str(photo), str(model), r, [part["classes"]], str(dest))
             mask = Image.open(dest).resize(shown.size)
             hue = Image.new("RGB", shown.size, [(255, 40, 40), (40, 200, 60), (60, 90, 255), (255, 200, 0), (200, 60, 255), (0, 210, 210)][i % 6])
             out = Image.composite(Image.blend(out, hue, 0.5), out, mask.point(lambda v: v // 2))
@@ -78,6 +95,20 @@ def run(m: dict, model: Path, photo: Path, dest: Path, style_photo: Path) -> Non
         pair = Image.new("RGB", (512, 256))
         pair.paste(Image.open(blurred), (0, 0))
         pair.paste(Image.open(dest).convert("RGB"), (256, 0))
+        pair.save(dest)
+    elif use == "restore":
+        # the photo made small and soft, as an old photo is; then its faces restored
+        w, h = shown.size
+        old = shown.resize((w // 4, h // 4), Image.Resampling.BILINEAR).resize((w, h), Image.Resampling.BICUBIC)
+        src = dest.with_suffix(".old.jpg")
+        old.save(src, quality=70)
+        restore_faces(str(src), str(model), r, str(dest), _faces().detect)
+        faces = Image.open(dest)
+        both = old.copy()
+        both.paste(faces, (0, 0), faces)
+        pair = Image.new("RGB", (w * 2, h))
+        pair.paste(old, (0, 0))
+        pair.paste(both, (w, 0))
         pair.save(dest)
     elif use == "text":
         # boxes round the lines read, and what they say

@@ -92,6 +92,8 @@ describe('catalog', () => {
     expect(c.models.map((m) => m.use)).toEqual(['select', 'depth', 'deblur'])
     expect(recipeSupported({ ...recipe, norm: 'center' })).toBe(true)
     expect(recipeSupported({ ...recipe, norm: 'half' })).toBe(false)
+    expect(recipeSupported({ ...recipe, faces: true })).toBe(true)
+    expect(recipeSupported({ ...recipe, faces: 'yes' })).toBe(false)
   })
 
   test('built-in styles', () => {

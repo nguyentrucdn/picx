@@ -102,9 +102,10 @@ export async function cleanCache(
     if (p.haze || p.lensBlur.amount > 0 || p.areas.some((a) => a.kind === 'depth'))
       aiUsed.add(`depth:${r.id}`)
     if (p.deblur > 0) aiUsed.add(`deblurred:${r.id}`)
+    if (p.restore > 0) aiUsed.add(`restored:${r.id}`)
     for (const e of p.erasures) aiUsed.add(`erase:${r.id}:${strokesHash(e.strokes)}`)
   }
-  const AI_KINDS = ['masks', 'colorized', 'erase', 'select', 'depth', 'deblurred']
+  const AI_KINDS = ['masks', 'colorized', 'erase', 'select', 'depth', 'deblurred', 'restored']
   const AI_NAME = /^(\d+)-\d+-\d+-([a-z0-9-]+?)-[0-9a-f]{8}(?:-(.+?))?\.(png|json)$/
   const now = Date.now()
   let removed = 0
@@ -121,7 +122,8 @@ export async function cleanCache(
     'erase',
     'select',
     'depth',
-    'deblurred'
+    'deblurred',
+    'restored'
   ]) {
     for await (const f of files(join(root, kind))) {
       const name = basename(f)

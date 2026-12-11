@@ -393,3 +393,58 @@ def test_read_text_finds_lines_and_reads_them(tmp_path):
     # nothing bright: nothing read
     Image.fromarray(np.zeros((100, 100, 3), np.uint8)).save(tmp_path / "e.png")
     assert read_text(str(tmp_path / "e.png"), detector_model(tmp_path / "d.onnx"), reader_model(tmp_path / "r.onnx"), {"charset": "hi"}) == {"text": "", "lines": []}
+
+
+# --- faces: restore, parts -------------------------------------------------------------------------------------------
+from picx_engine.aitools import FFHQ_512, face_parts_mask, restore_faces  # noqa: E402
+
+
+def one_face(img):
+    """A fake detector: one face in the middle of the picture, its five points where FFHQ puts them, at half size."""
+    h, w = img.shape[:2]
+    s = min(w, h) / 1024
+    pts = (FFHQ_512 - 256) * s + [w / 2, h / 2]
+    return np.array([[w / 4, h / 4, w / 2, h / 2, *pts.ravel(), 0.99]])
+
+
+def grey_model(path):
+    """Gives back a mid-grey face (0 in −1..1) whatever it is given."""
+    return _save(path, [helper.make_node("Mul", ["x", "zero"], ["y"])], [_const("zero", 0)])
+
+
+def lips_model(path):
+    """Face parsing's shape (19 classes at a quarter of the size): class 11 (upper lip) everywhere."""
+    nodes = [
+        helper.make_node("AveragePool", ["x"], ["p"], kernel_shape=[4, 4], strides=[4, 4]),
+        helper.make_node("ReduceMean", ["p"], ["m"], axes=[1], keepdims=1),
+        helper.make_node("Mul", ["m", "zero"], ["z"]),
+        helper.make_node("Add", ["z", "classes"], ["y"]),
+    ]
+    classes = helper.make_tensor("classes", TensorProto.FLOAT, [1, 19, 1, 1], [1.0 if i == 11 else 0.0 for i in range(19)])
+    return _save(path, nodes, [_const("zero", 0), classes])
+
+
+def test_restore_faces_paints_only_the_face_with_a_soft_edge(tmp_path):
+    a = np.zeros((300, 400, 3), np.uint8)
+    a[..., 0] = 200
+    Image.fromarray(a).save(tmp_path / "p.png")
+    r = restore_faces(str(tmp_path / "p.png"), grey_model(tmp_path / "g.onnx"), recipe(range="-1..1", fixed=[512, 512]), str(tmp_path / "o.png"), one_face)
+    o = np.asarray(Image.open(tmp_path / "o.png"))
+    assert r["faces"] == 1 and o.shape == (300, 400, 4)
+    assert o[150, 200, 3] == 255 and abs(int(o[150, 200, 0]) - 128) <= 2  # the face: the model's grey
+    assert o[5, 5, 3] == 0  # far from it: untouched
+    assert ((o[150, :, 3] > 0) & (o[150, :, 3] < 255)).sum() >= 4  # its edge fades
+    # no face: nothing painted
+    r = restore_faces(str(tmp_path / "p.png"), grey_model(tmp_path / "g.onnx"), recipe(range="-1..1", fixed=[512, 512]), str(tmp_path / "n.png"), lambda img: np.zeros((0, 15)))
+    assert r["faces"] == 0 and np.asarray(Image.open(tmp_path / "n.png"))[..., 3].max() == 0
+
+
+def test_face_parts_mask_is_found_per_face_and_put_back(tmp_path):
+    Image.fromarray(np.full((300, 400, 3), 120, np.uint8)).save(tmp_path / "p.png")
+    rec = recipe(norm="imagenet", fixed=[512, 512], output="classes", faces=True)
+    r = face_parts_mask(str(tmp_path / "p.png"), lips_model(tmp_path / "l.onnx"), rec, [[11, 12]], str(tmp_path / "m.png"), one_face)
+    m = np.asarray(Image.open(tmp_path / "m.png"))
+    assert r["faces"] == 1 and m.shape == (300, 400)
+    assert m[150, 200] > 240 and m[3, 3] < 10  # the face's crop is "lips"; outside it, nothing
+    face_parts_mask(str(tmp_path / "p.png"), lips_model(tmp_path / "l.onnx"), rec, [[13]], str(tmp_path / "h.png"), one_face)
+    assert np.asarray(Image.open(tmp_path / "h.png")).max() < 10  # a part that isn't there

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-14",
+  "updated": "2026-12-15",
   "models": [
     {
       "id": "anime-hayao",
@@ -800,6 +800,110 @@
       }
     },
     {
+      "id": "parts-face",
+      "group": "Finding parts",
+      "name": "Face parts",
+      "use": "mask",
+      "url": "https://huggingface.co/Xenova/face-parsing/resolve/f25b9b521a8783d4e78e80e026ef4c2a15f821e0/onnx/model_fp16.onnx",
+      "bytes": 171716570,
+      "sha256": "50098723a40d2c16a995b88739597219957690d8b43d4ba5a57ceecb8bd49e58",
+      "licence": "Non-commercial research and education",
+      "licenceUrl": "https://huggingface.co/jonathandinu/face-parsing#license-and-citation",
+      "sourceUrl": "https://huggingface.co/jonathandinu/face-parsing",
+      "sample": "parts-face.jpg",
+      "note": "SegFormer B5 trained on CelebAMask-HQ: lips, teeth, eyes and more, for each face in the photo. About a second a face.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "norm": "imagenet",
+        "multiple": 1,
+        "fixed": [
+          512,
+          512
+        ],
+        "maxSide": 512,
+        "output": "classes",
+        "faces": true
+      },
+      "parts": [
+        {
+          "id": "lips",
+          "name": "Lips",
+          "classes": [
+            11,
+            12
+          ]
+        },
+        {
+          "id": "teeth",
+          "name": "Teeth and mouth",
+          "classes": [
+            10
+          ]
+        },
+        {
+          "id": "eyes",
+          "name": "Eyes",
+          "classes": [
+            4,
+            5
+          ]
+        },
+        {
+          "id": "eyebrows",
+          "name": "Eyebrows",
+          "classes": [
+            6,
+            7
+          ]
+        },
+        {
+          "id": "face-skin",
+          "name": "Face skin",
+          "classes": [
+            1
+          ]
+        },
+        {
+          "id": "nose",
+          "name": "Nose",
+          "classes": [
+            2
+          ]
+        },
+        {
+          "id": "ears",
+          "name": "Ears",
+          "classes": [
+            8,
+            9
+          ]
+        },
+        {
+          "id": "face-hair",
+          "name": "Hair (around faces)",
+          "classes": [
+            13
+          ]
+        },
+        {
+          "id": "neck",
+          "name": "Neck",
+          "classes": [
+            17
+          ]
+        },
+        {
+          "id": "glasses",
+          "name": "Glasses",
+          "classes": [
+            3
+          ]
+        }
+      ]
+    },
+    {
       "id": "erase-lama",
       "group": "Tools",
       "name": "Erase",
@@ -917,6 +1021,31 @@
         "multiple": 16,
         "fixed": null,
         "maxSide": 1280
+      }
+    },
+    {
+      "id": "restore-gfpgan",
+      "group": "Tools",
+      "name": "Restore faces",
+      "use": "restore",
+      "url": "https://huggingface.co/facefusion/models-3.0.0/resolve/728b9659bd9691bf32cbf7f61af478d94b7ba81e/gfpgan_1.4.onnx",
+      "bytes": 340299087,
+      "sha256": "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://github.com/TencentARC/GFPGAN/blob/master/LICENSE",
+      "sourceUrl": "https://github.com/TencentARC/GFPGAN",
+      "sample": "restore-gfpgan.jpg",
+      "note": "GFPGAN 1.4 (FaceFusion's ONNX copy): sharper faces in old, blurry or small photos. A second or two a face; the detail is the model's guess.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "-1..1",
+        "channels": "rgb",
+        "multiple": 1,
+        "fixed": [
+          512,
+          512
+        ],
+        "maxSide": 512
       }
     },
     {

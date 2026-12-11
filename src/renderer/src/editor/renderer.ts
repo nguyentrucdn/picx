@@ -70,6 +70,7 @@ const AREA_UNIFORMS = [
   'u_tint',
   'u_saturation',
   'u_clarity',
+  'u_smooth',
   'u_overlay',
   'u_aiMask',
   'u_hasAi',
@@ -131,6 +132,8 @@ export class EditRenderer {
   } | null = null
   /** The photo with camera shake fixed, and which one it is (for the retouch key). */
   private deblurred: { image: TexImageSource; version: number } | null = null
+  /** The photo's faces restored (transparent elsewhere), and which one it is. */
+  private restored: { image: TexImageSource; version: number } | null = null
   /** Other photos shown in areas (Replace › Photo), by media id. */
   private replacePhotos = new Map<number, { image: TexImageSource; tex: WebGLTexture | null }>()
   private lensProgram!: WebGLProgram
@@ -309,14 +312,16 @@ export class EditRenderer {
     const erased = p.erasures.filter((e) => this.patches.has(e.id))
     const colour = p.colorize > 0 && this.colorized ? this.colorized : null
     const sharp = p.deblur > 0 && this.deblurred ? this.deblurred : null
+    const faces = p.restore > 0 && this.restored ? this.restored : null
     const retouch =
-      p.spots.length || p.eyes.length || erased.length || colour || sharp
+      p.spots.length || p.eyes.length || erased.length || colour || sharp || faces
         ? JSON.stringify([
             p.spots,
             p.eyes,
             erased.map((e) => e.id),
             colour ? [colour.version, p.colorize] : 0,
-            sharp ? [sharp.version, p.deblur] : 0
+            sharp ? [sharp.version, p.deblur] : 0,
+            faces ? [faces.version, p.restore] : 0
           ])
         : NONE
     if (retouch !== this.retouchKey && this.source) {
@@ -324,7 +329,7 @@ export class EditRenderer {
       gl.activeTexture(gl.TEXTURE0)
       if (this.texture) gl.deleteTexture(this.texture)
       let base: TexImageSource = this.source
-      if (erased.length || colour || sharp) {
+      if (erased.length || colour || sharp || faces) {
         const c = new OffscreenCanvas(this.srcW, this.srcH)
         const g = c.getContext('2d')!
         g.drawImage(this.source as CanvasImageSource, 0, 0, this.srcW, this.srcH)
@@ -332,6 +337,12 @@ export class EditRenderer {
           // camera shake fixed, as strongly as asked; under everything else
           g.globalAlpha = p.deblur / 100
           g.drawImage(sharp.image as CanvasImageSource, 0, 0, this.srcW, this.srcH)
+          g.globalAlpha = 1
+        }
+        if (faces) {
+          // restored faces over the photo, as strongly as asked
+          g.globalAlpha = p.restore / 100
+          g.drawImage(faces.image as CanvasImageSource, 0, 0, this.srcW, this.srcH)
           g.globalAlpha = 1
         }
         for (const e of erased) {
@@ -475,10 +486,13 @@ export class EditRenderer {
     for (let i = 0; i < areas.length; i++) {
       const last = i === areas.length - 1 && !lens
       const a = areas[i]
-      // blur: up to 3 % of the photo's long side, as a lens would
+      // blur: up to 3 % of the photo's long side, as a lens would; smoothing: a slight blur to soften toward
+      const smooth = a.adjust.smooth ?? 0
       const blurred = a.blur
         ? this.blurOf(from.tex, pw, ph, (a.blur / 100) * 0.03 * Math.max(pw, ph))
-        : null
+        : smooth > 0
+          ? this.blurOf(from.tex, pw, ph, 0.004 * Math.max(pw, ph))
+          : null
       gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : to.fbo)
       gl.viewport(last ? b : 0, last ? b : 0, pw, ph)
       this.drawArea(p, a, from.tex, a.id === opts.showArea, blurred)
@@ -636,6 +650,7 @@ export class EditRenderer {
     gl.uniform1f(L.u_tint, v('tint'))
     gl.uniform1f(L.u_saturation, v('saturation'))
     gl.uniform1f(L.u_clarity, v('clarity'))
+    gl.uniform1f(L.u_smooth, a.blur ? 0 : v('smooth'))
     gl.uniform1i(L.u_overlay, overlay ? 1 : 0)
     const ai = a.kind === 'ai' ? this.aiMaskTex(a.id) : null
     gl.activeTexture(gl.TEXTURE3)
@@ -693,6 +708,12 @@ export class EditRenderer {
   /** The photo with camera shake fixed by the deblur model; null while there is none. */
   setDeblurred(image: TexImageSource | null): void {
     this.deblurred = image ? { image, version: ++this.colorizedVersion } : null
+    this.retouchKey = NONE + 'changed'
+  }
+
+  /** The photo's faces restored by the restore model (transparent elsewhere); null while there are none. */
+  setRestored(image: TexImageSource | null): void {
+    this.restored = image ? { image, version: ++this.colorizedVersion } : null
     this.retouchKey = NONE + 'changed'
   }
 

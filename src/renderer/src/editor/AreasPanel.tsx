@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   AREA_ADJUST,
+  AREA_RANGES,
   MAX_AREAS,
   MAX_TAPS,
   type Area,
@@ -46,7 +47,8 @@ const LABELS: Record<AreaAdjust, string> = {
   temperature: 'Temperature',
   tint: 'Tint',
   saturation: 'Saturation',
-  clarity: 'Clarity'
+  clarity: 'Clarity',
+  smooth: 'Smoothing'
 }
 const KIND_NAME = { gradient: 'Gradient', radial: 'Radial', brush: 'Brush' } as const
 
@@ -577,8 +579,8 @@ export function AreasPanel(props: {
               <RangeSlider
                 key={k}
                 label={LABELS[k]}
-                min={ev ? -300 : -100}
-                max={ev ? 300 : 100}
+                min={ev ? -300 : AREA_RANGES[k][0]}
+                max={ev ? 300 : AREA_RANGES[k][1]}
                 step={ev ? 5 : 1}
                 value={ev ? Math.round(v * 100) : v}
                 format={ev ? (x) => (x / 100).toFixed(2) : undefined}

@@ -210,8 +210,17 @@ export class AiService {
     return this.whole(target, 'deblur', 'deblurred')
   }
 
+  /** The photo's faces restored by the restore model (transparent elsewhere); made once per photo. */
+  restored(target: string): Promise<AiResult> {
+    return this.whole(target, 'restore', 'restored')
+  }
+
   /** A picture made from the whole photo by the first downloaded model of this kind, kept in `cache/<dir>`. */
-  private async whole(target: string, use: 'depth' | 'deblur', dirName: string): Promise<AiResult> {
+  private async whole(
+    target: string,
+    use: 'depth' | 'deblur' | 'restore',
+    dirName: string
+  ): Promise<AiResult> {
     if (!STYLE_TARGET.test(target)) return { missing: 'photo' }
     const m = this.model(use)
     if (!m) return { missing: 'model' }
@@ -288,16 +297,16 @@ export class AiService {
 }
 
 const ROUTE =
-  /^picx:\/\/(mask|colorized|erase|select|depth|deblurred)\/([^/?#]+)(?:\/([^/?#]+))?(?:\/([^/?#]+))?(?:\/([^/?#]+))?$/
+  /^picx:\/\/(mask|colorized|erase|select|depth|deblurred|restored)\/([^/?#]+)(?:\/([^/?#]+))?(?:\/([^/?#]+))?(?:\/([^/?#]+))?$/
 
 /**
  * `picx://mask/<target>/<model>/<part+part>`, `picx://colorized/<target>`, `picx://erase/<target>/<hash>` (its box in
  * `x-picx-box`), `picx://select/<target>/<model>/<points>/<0|1|2|auto>` (which candidate in `x-picx-pick`),
- * `picx://depth/<target>`, `picx://deblurred/<target>`: the PNG; 404 with `x-picx-missing` when it can't be made; null
+ * `picx://depth/<target>`, `picx://deblurred/<target>`, `picx://restored/<target>`: the PNG; 404 with `x-picx-missing` when it can't be made; null
  * for other URLs.
  */
 export async function aiResponse(url: string, ai: AiService): Promise<Response | null> {
-  if (!/^picx:\/\/(mask|colorized|erase|select|depth|deblurred)\//.test(url)) return null
+  if (!/^picx:\/\/(mask|colorized|erase|select|depth|deblurred|restored)\//.test(url)) return null
   const cors = {
     'access-control-allow-origin': '*',
     'access-control-expose-headers': 'x-picx-missing, x-picx-box, x-picx-pick'
@@ -328,13 +337,15 @@ export async function aiResponse(url: string, ai: AiService): Promise<Response |
       const pick = c === 'auto' ? r.best : Number(c)
       file = r.files[pick]
       headers['x-picx-pick'] = String(pick)
-    } else if (kind === 'colorized' || kind === 'depth' || kind === 'deblurred') {
+    } else if (kind === 'colorized' || kind === 'depth' || kind === 'deblurred' || kind === 'restored') {
       if (a) return missing('photo')
       const r = await (kind === 'colorized'
         ? ai.colorized(target)
         : kind === 'depth'
           ? ai.depth(target)
-          : ai.deblurred(target))
+          : kind === 'restored'
+            ? ai.restored(target)
+            : ai.deblurred(target))
       if ('missing' in r) return missing(r.missing)
       file = r.file
     } else {

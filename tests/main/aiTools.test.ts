@@ -60,12 +60,13 @@ async function setup() {
     entry('esrgan', 'upscale', { recipe: { ...recipe, scale: 4 } }),
     entry('esam', 'select', { recipe: { ...recipe, fixed: [1024, 1024] } }),
     entry('dav2', 'depth'),
-    entry('nafnet', 'deblur')
+    entry('nafnet', 'deblur'),
+    entry('gfpgan', 'restore')
   ]
   await writeFile(join(bundled, 'catalog.json'), JSON.stringify({ version: 1, models }))
   const dir = join(root, 'models')
   await mkdir(dir, { recursive: true })
-  for (const m of ['scene', 'lama', 'ddcolor', 'esrgan', 'esam', 'dav2', 'nafnet'])
+  for (const m of ['scene', 'lama', 'ddcolor', 'esrgan', 'esam', 'dav2', 'nafnet', 'gfpgan'])
     await writeFile(join(dir, `${m}.onnx`), 'model')
   const catalog = new CatalogSource({ bundled, dir, remote: null })
   const cache = join(root, 'cache')
@@ -271,7 +272,9 @@ describe('reading back', () => {
     const d = await ai.depth('7')
     await ai.depth('7')
     const s = await ai.deblurred('7')
-    expect(calls.map((c) => c.method)).toEqual(['depth', 'deblur'])
+    await ai.restored('7')
+    expect(calls.map((c) => c.method)).toEqual(['depth', 'deblur', 'restore'])
+    expect((await aiResponse('picx://restored/7', ai))!.status).toBe(200)
     expect('file' in d && d.file.includes('/depth/')).toBe(true)
     expect('file' in s && s.file.includes('/deblurred/')).toBe(true)
     expect((await aiResponse('picx://depth/7', ai))!.status).toBe(200)
