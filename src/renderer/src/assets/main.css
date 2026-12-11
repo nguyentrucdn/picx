@@ -548,3 +548,8 @@ label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13
 .area-item .area-name { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .area-item input { flex: 1; font-size: 13px; }
 .setting-inline { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
+.info button.link { background: none; border: 0; padding: 0; color: var(--accent, #6b8afd); cursor: pointer; text-align: left; font: inherit; display: block; }
+.info button.link:hover { text-decoration: underline; }
+.info .coords { display: block; font-size: 0.85em; }
+.empty button.link { background: none; border: 0; padding: 0; color: var(--accent, #6b8afd); cursor: pointer; font: inherit; }
+.empty button.link:hover { text-decoration: underline; }

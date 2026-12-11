@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TimelineBucket } from '@shared/types'
+import { modelBytes, type ModelInfo } from '@shared/models'
 import { useContentSearch } from '../lib/contentSearch'
 import { useLibraryData } from '../lib/hooks'
 import { MediaPages } from '../lib/mediaPages'
@@ -109,8 +110,16 @@ export function LibraryView(props: {
           {content.unanalyzed.toLocaleString()} {content.unanalyzed === 1 ? 'photo' : 'photos'} not analyzed yet.
         </div>
       )}
+      {content.unread > 0 && (
+        <div className="search-note" data-testid="unread-note">
+          Reading the words in photos: {content.unread.toLocaleString()} to go.
+        </div>
+      )}
       {data && data.count === 0 ? (
-        <div className="empty">{content.searching ? 'Searching…' : query.text?.trim() ? 'No matches.' : 'Nothing here yet.'}</div>
+        <div className="empty">
+          {content.searching ? 'Searching…' : query.text?.trim() ? 'No matches.' : 'Nothing here yet.'}
+          {!content.searching && query.text?.trim() && <TextModelHint />}
+        </div>
       ) : (
         data && (
           <TimelineGrid
@@ -124,5 +133,38 @@ export function LibraryView(props: {
       )}
       {viewerIndex != null && data && <Viewer key={viewerSeq ?? 0} pages={pages} count={frozenCount || data.count} />}
     </div>
+  )
+}
+
+/** After a search found nothing: words in photos can be searched too, once the text model is downloaded. */
+function TextModelHint(): React.JSX.Element | null {
+  const [model, setModel] = useState<ModelInfo | null>(null)
+  useEffect(() => {
+    let alive = true
+    const load = (): void =>
+      void window.picx
+        .listModels()
+        .then((l) => alive && setModel(l.find((m) => m.entry.use === 'text' && m.listed && m.supported) ?? null))
+    load()
+    const off = window.picx.onModels(load)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+  if (!model || model.state.kind === 'ready') return null
+  return (
+    <p className="muted" data-testid="text-model-hint">
+      Words in photos (signs, screenshots, documents) can be searched too.{' '}
+      <button
+        className="link"
+        disabled={model.state.kind === 'downloading'}
+        onClick={() => void window.picx.addModel(model.entry.id)}
+      >
+        {model.state.kind === 'downloading'
+          ? `Downloading ${model.entry.name}… ${Math.round(model.state.fraction * 100)} %`
+          : `Download ${model.entry.name} (${Math.max(1, Math.round(modelBytes(model.entry) / 1e6))} MB)`}
+      </button>
+    </p>
   )
 }

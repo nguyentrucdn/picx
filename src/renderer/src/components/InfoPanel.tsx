@@ -31,7 +31,32 @@ export function InfoPanel(props: { id: number; version: number }): React.JSX.Ele
     ['Dimensions', d.width && d.height ? `${d.width} × ${d.height}` : '—'],
     ['Size', bytes(d.size)],
     ['Camera', [d.cameraMake, d.cameraModel].filter(Boolean).join(' ') || '—'],
-    ['Location', d.lat != null && d.lon != null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : '—'],
+    [
+      'Location',
+      d.lat != null && d.lon != null ? (
+        <>
+          {d.place && (
+            <button
+              className="link"
+              data-testid="info-place"
+              title="Show every photo taken here"
+              onClick={() => {
+                const app = useApp.getState()
+                app.setView('library')
+                app.setQuery({ text: d.place!.split(',')[0] })
+              }}
+            >
+              {d.place}
+            </button>
+          )}
+          <span className={d.place ? 'muted coords' : undefined}>
+            {`${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}`}
+          </span>
+        </>
+      ) : (
+        '—'
+      )
+    ],
     ['Rating', d.rating ? '★'.repeat(d.rating) : '—'],
     ['Flag', d.flag === 'none' ? '—' : d.flag === 'pick' ? 'Pick' : 'Reject'],
     ['Edited', d.editVersion > 0 ? 'Yes' : '—']

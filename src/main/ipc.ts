@@ -53,6 +53,8 @@ export interface IpcHooks {
   phones?: PhoneService
   sync?: PhoneSync
   search?: ContentSearch
+  /** Photos whose words aren't read yet (0 when no text model is downloaded). */
+  unread?(): number
   video?: VideoEditor
   tokens?: ProbeTokens
   onVideoProgress?(done: number): void
@@ -116,7 +118,10 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     phoneSyncNewCode: () => sync().newCode(),
     phoneSyncRendered: (id, version, png) => sync().rendered(id, version, png),
     queryMedia: (q, offset, limit) => listMedia(db, q, offset, Math.min(limit, 2000)),
-    searchContent: (text) => hooks.search?.search(text) ?? Promise.resolve({ token: null, unanalyzed: 0 }),
+    searchContent: async (text) => ({
+      ...(await (hooks.search?.search(text) ?? Promise.resolve({ token: null, unanalyzed: 0 }))),
+      unread: hooks.unread?.() ?? 0
+    }),
     countMedia: (q) => countMedia(db, q),
     mediaPosition: (q, id) => mediaPosition(db, q, id),
     listDirs: (folderId) => listDirs(db, folderId),

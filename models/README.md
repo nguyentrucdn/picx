@@ -38,6 +38,11 @@ Besides styles (`use: "style"`), the catalog lists models for the editor's AI to
 
 `norm: "center"` subtracts 0.5 after `range` 0..1 (RMBG).
 
+- `use: "text"`: reading words in photos, PaddleOCR's way: `url` is the detector (a text probability per pixel), and
+  `extra: { url, bytes, sha256 }` the recogniser (CTC over the characters of `recipe.charset`, after "nothing" and
+  with a space at the end). Both are downloaded and checked; the model is ready when both are. Photos are read once in
+  the background and the words go to search.
+
 `engine/scripts/convert_ai_tools.py` makes the colourise and enlarge models from their authors' weights (they are
 attached to `models-v1`); `check_models.py` runs every kind and puts the results on its contact sheet.
 

@@ -18,6 +18,8 @@ asarUnpack:
 extraResources:
   - from: resources/heic
     to: heic
+  - from: resources/places
+    to: places
   - from: engine/dist/picx-engine
     to: engine
   - from: engine/models

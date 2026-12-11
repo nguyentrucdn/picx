@@ -39,6 +39,8 @@ export interface MediaDetail extends MediaItem {
   cameraModel: string | null
   lat: number | null
   lon: number | null
+  /** The place's name (town, region, country), when picx has named it. */
+  place: string | null
   orientation: number | null
   companions: { path: string; role: CompanionRole }[]
 }

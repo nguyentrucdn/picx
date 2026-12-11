@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from picx_engine.aitools import colorize, deblur, depth, erase, make_mask, select, upscale  # noqa: E402
+from picx_engine.aitools import colorize, deblur, depth, erase, make_mask, read_text, select, upscale  # noqa: E402
 from picx_engine.stylize import stylize  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,6 +79,18 @@ def run(m: dict, model: Path, photo: Path, dest: Path, style_photo: Path) -> Non
         pair.paste(Image.open(blurred), (0, 0))
         pair.paste(Image.open(dest).convert("RGB"), (256, 0))
         pair.save(dest)
+    elif use == "text":
+        # boxes round the lines read, and what they say
+        r_ = read_text(str(photo), str(model), str(model.with_suffix(".2.onnx")), r)
+        out = shown.copy()
+        d = ImageDraw.Draw(out)
+        w, h = out.size
+        for line in r_["lines"]:
+            x, y, bw, bh = line["box"]
+            d.rectangle((x * w, y * h, (x + bw) * w, (y + bh) * h), outline=(255, 40, 40), width=3)
+            d.text((x * w, (y + bh) * h + 2), line["text"], fill=(255, 40, 40))
+        print(f"  read: {r_['text']!r}")
+        out.save(dest)
     elif use == "upscale":
         w, h = shown.size
         crop = dest.with_suffix(".crop.png")
@@ -107,6 +119,9 @@ def main() -> int:
         if a.fill and set(m["sha256"]) == {"0"}:
             m["sha256"], m["bytes"] = sha, len(data)
         good = sha == m["sha256"] and len(data) == m["bytes"]
+        if m.get("extra"):  # a second file (the text reader's recogniser)
+            more = fetch(m["extra"]["url"], out / f"{m['id']}.2.onnx")
+            good &= hashlib.sha256(more).hexdigest() == m["extra"]["sha256"] and len(more) == m["extra"]["bytes"]
         ok &= good
         results = []
         for i, p in enumerate(photos):

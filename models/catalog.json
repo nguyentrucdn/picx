@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13",
+  "updated": "2026-12-14",
   "models": [
     {
       "id": "anime-hayao",
@@ -917,6 +917,35 @@
         "multiple": 16,
         "fixed": null,
         "maxSide": 1280
+      }
+    },
+    {
+      "id": "text-paddleocr-en",
+      "group": "Finding photos",
+      "name": "Read text",
+      "use": "text",
+      "url": "https://huggingface.co/SWHL/RapidOCR/resolve/1cfba2e90fc938db55889873735088de210cc173/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx",
+      "bytes": 4745517,
+      "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+      "extra": {
+        "url": "https://huggingface.co/breezedeus/cnocr-ppocr-en_PP-OCRv4/resolve/4af71ff013f195d04426f6dca62ec26656dfbbc4/en_PP-OCRv4_rec_infer.onnx",
+        "bytes": 7656802,
+        "sha256": "5ca59a096cf493d5fd5044b9ccc1bdea9229fbcf656bd76040ff80a00201ee16"
+      },
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+      "sourceUrl": "https://github.com/PaddlePaddle/PaddleOCR",
+      "sample": "text-paddleocr-en.jpg",
+      "note": "PaddleOCR PP-OCRv4, English. Reads the words in your photos once, in the background, so search finds them.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "bgr",
+        "norm": "imagenet",
+        "multiple": 32,
+        "fixed": null,
+        "maxSide": 960,
+        "charset": "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~!\"#$%&'()*+,-./ "
       }
     }
   ]

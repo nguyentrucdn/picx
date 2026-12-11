@@ -14,6 +14,7 @@ import { normalizeEdits, type Stroke } from '@shared/edits'
 
 export interface ModelsSetup {
   store: ModelStore
+  catalog: CatalogSource
   routes: ((url: string) => Promise<Response | null>)[]
   handlers: {
     listModels(): Promise<ModelInfo[]>
@@ -94,6 +95,7 @@ export function setupModels(opts: {
   }
   return {
     store,
+    catalog,
     routes: [(url) => styledResponse(url, styled), (url) => aiResponse(url, ai), sample],
     handlers: {
       listModels: async () => store.list(),

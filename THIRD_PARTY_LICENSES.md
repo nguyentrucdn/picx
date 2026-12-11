@@ -18,6 +18,12 @@
 
 See `engine/models/NOTICE.md` for sources.
 
+## Data
+
+- Place names (`resources/places/places.tsv.gz`): towns of 1,000 people or more, regions and countries from
+  [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/);
+  reduced to names, coordinates and sizes by `scripts/build-places.mjs`.
+
 ## Electron app
 
 Production dependencies bundled with picx. Generated with `npx license-checker-rseidelsohn --production --excludePrivatePackages --markdown`.

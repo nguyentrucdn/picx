@@ -338,3 +338,58 @@ def test_deblur_on_a_smaller_copy_adds_what_changed_to_the_photo(tmp_path):
     o = np.asarray(Image.open(tmp_path / "o.png")).astype(int)
     assert o.shape == a.shape
     assert np.abs(o[8:-8, 8:-8] - (a[8:-8, 8:-8] * 0.5 + 64)).max() <= 8
+
+
+# --- reading text ------------------------------------------------------------------------------------------------------
+from picx_engine.aitools import _components, _ctc, read_text  # noqa: E402
+
+
+def detector_model(path):
+    """Text is where the picture is bright: a probability per pixel, as PaddleOCR's detector gives it."""
+    nodes = [
+        helper.make_node("ReduceMean", ["x"], ["m"], axes=[1], keepdims=1),
+        helper.make_node("Mul", ["m", "k"], ["s"]),
+        helper.make_node("Sigmoid", ["s"], ["y"]),
+    ]
+    return _save(path, nodes, [_const("k", 4)])
+
+
+def reader_model(path):
+    """Reads "hi" whatever the picture: four columns of classes (nothing, h, i, space): h h - i."""
+    rows = [[0, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0]]
+    nodes = [
+        helper.make_node("ReduceSum", ["x"], ["s"], keepdims=0),
+        helper.make_node("Mul", ["s", "zero"], ["z"]),
+        helper.make_node("Add", ["cols", "z"], ["y"]),
+    ]
+    cols = helper.make_tensor("cols", TensorProto.FLOAT, [1, 4, 4], [float(v) for r in rows for v in r])
+    return _save(path, nodes, [_const("zero", 0), cols])
+
+
+def test_components_find_separate_parts_with_their_boxes():
+    a = np.zeros((10, 20), bool)
+    a[1:3, 2:8] = True
+    a[3, 8] = True  # touches the first diagonally
+    a[6:9, 12:18] = True
+    assert sorted(_components(a)) == [(2, 1, 9, 4), (12, 6, 18, 9)]
+    assert _components(np.zeros((4, 4), bool)) == []
+
+
+def test_ctc_merges_repeats_and_drops_nothing():
+    p = np.eye(4)[[1, 1, 0, 1, 2, 2, 3, 0]]
+    assert _ctc(p, "ab ") == ("aab ", 1.0)
+
+
+def test_read_text_finds_lines_and_reads_them(tmp_path):
+    a = np.zeros((200, 300, 3), np.uint8)
+    a[30:60, 40:200] = 255  # a line of text, as the fake detector sees it
+    a[120:150, 60:260] = 255
+    Image.fromarray(a).save(tmp_path / "p.png")
+    r = read_text(str(tmp_path / "p.png"), detector_model(tmp_path / "d.onnx"), reader_model(tmp_path / "r.onnx"), {"maxSide": 320, "multiple": 32, "charset": "hi"})
+    assert r["text"] == "hi\nhi"
+    assert len(r["lines"]) == 2
+    x, y, w, h = r["lines"][0]["box"]
+    assert x < 40 / 300 and y < 30 / 200 and x + w > 200 / 300 and y + h > 60 / 200  # grown around the letters
+    # nothing bright: nothing read
+    Image.fromarray(np.zeros((100, 100, 3), np.uint8)).save(tmp_path / "e.png")
+    assert read_text(str(tmp_path / "e.png"), detector_model(tmp_path / "d.onnx"), reader_model(tmp_path / "r.onnx"), {"charset": "hi"}) == {"text": "", "lines": []}

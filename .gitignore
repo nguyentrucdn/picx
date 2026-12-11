@@ -11,3 +11,4 @@ playwright-report
 dist-next/
 native/phone-mac/dist/
 *.tsbuildinfo
+.geonames

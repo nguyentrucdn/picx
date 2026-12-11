@@ -30,7 +30,7 @@ test('schema v3 has the phase 2 tables', () => {
   for (const t of ['analysis', 'groups', 'group_members', 'review_decisions', 'group_constraints', 'settings']) {
     expect(sql).toContain(`CREATE TABLE ${t} (`)
   }
-  expect(sql).toMatch(/PRAGMA user_version = [3-9];/)
+  expect(sql).toMatch(/PRAGMA user_version = ([3-9]|\d{2,});/)
 })
 
 test('companions accept the iPhone original role', () => {

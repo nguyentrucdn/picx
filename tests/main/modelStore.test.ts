@@ -75,6 +75,29 @@ describe('ModelStore', () => {
     expect(changes.at(-1)).toBe('ready')
   })
 
+  test('a model with a second file is ready only when both are downloaded; delete takes both', async () => {
+    const two = {
+      ...entry('reader', '/good'),
+      use: 'text',
+      extra: { url: 'https://models.test/redirect', bytes: BODY.length, sha256: SHA }
+    }
+    const bad = { ...two, id: 'reader-bad', extra: { ...two.extra, sha256: 'd'.repeat(64) } }
+    const { store, dir } = await setup([two, bad] as never)
+    await store.add('reader')
+    expect(state(store, 'reader')).toEqual({ kind: 'ready' })
+    expect(store.file('reader')).toBe(join(dir, 'reader.onnx'))
+    expect(store.extraFile('reader')).toBe(join(dir, 'reader.2.onnx'))
+    // the second file failing its check: not ready, and no half-checked file kept
+    await store.add('reader-bad')
+    expect(state(store, 'reader-bad')).toMatchObject({ kind: 'failed' })
+    expect(store.file('reader-bad')).toBeNull()
+    expect(existsSync(join(dir, 'reader-bad.2.onnx'))).toBe(false)
+    // listed once, not once per file
+    expect(store.list().filter((m) => m.entry.id.startsWith('reader'))).toHaveLength(2)
+    await store.remove('reader')
+    expect(existsSync(join(dir, 'reader.onnx')) || existsSync(join(dir, 'reader.2.onnx'))).toBe(false)
+  })
+
   test('wrong sha256 fails and leaves no file', async () => {
     const { store, dir } = await setup([entry('paint-a', '/good', 'c'.repeat(64))])
     await store.add('paint-a')

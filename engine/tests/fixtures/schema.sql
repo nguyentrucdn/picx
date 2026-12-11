@@ -27,7 +27,7 @@ CREATE TABLE media (
     rating INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
     flag TEXT NOT NULL DEFAULT 'none' CHECK (flag IN ('none','pick','reject')),
     indexed_at INTEGER NOT NULL
-  , search_text TEXT NOT NULL DEFAULT '');
+  , search_text TEXT NOT NULL DEFAULT '', place TEXT, place_search TEXT);
 CREATE INDEX media_taken ON media(taken_at);
 CREATE INDEX media_hash ON media(content_hash, size);
 CREATE INDEX media_folder ON media(folder_id);
@@ -203,4 +203,10 @@ CREATE TABLE phone_sent (
   );
 CREATE INDEX phone_sent_sha ON phone_sent(sha256);
 CREATE INDEX phone_items_content ON phone_items(content_hash, size);
-PRAGMA user_version = 9;
+CREATE TABLE photo_text (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    text TEXT NOT NULL,
+    read_at INTEGER NOT NULL
+  );
+PRAGMA user_version = 10;

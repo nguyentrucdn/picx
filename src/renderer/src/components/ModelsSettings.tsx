@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ModelInfo } from '@shared/models'
+import { modelBytes, type ModelInfo } from '@shared/models'
 import { Confirm } from './Confirm'
 
 const mb = (bytes: number): string => `${(bytes / 1024 ** 2).toFixed(1)} MB`
@@ -9,10 +9,19 @@ const SECTIONS: { title: string; uses: ModelInfo['entry']['use'][]; about: strin
   { title: 'Styles', uses: ['style'], about: 'Looks for the photo editor’s Styles tab.' },
   {
     title: 'Finding parts',
-    uses: ['mask'],
-    about: 'Find the subject, sky, hair, clothes… for the Areas tab.'
+    uses: ['mask', 'select'],
+    about: 'Find the subject, sky, hair, clothes, or anything you click, for the Areas tab.'
   },
-  { title: 'Tools', uses: ['erase', 'colorize', 'upscale'], about: 'Erase, colourise and enlarge.' }
+  {
+    title: 'Tools',
+    uses: ['erase', 'colorize', 'upscale', 'depth', 'deblur'],
+    about: 'Erase, colourise, enlarge, blur by distance, haze and fix shake.'
+  },
+  {
+    title: 'Finding photos',
+    uses: ['text'],
+    about: 'Search for the words in your photos: signs, screenshots, documents. Photos are read once, in the background.'
+  }
 ]
 
 /** Settings › AI models: the catalog's models, grouped; tick to download, untick to delete. */
@@ -33,13 +42,13 @@ export function ModelsSettings(): React.JSX.Element {
   }
   const total = (models ?? [])
     .filter((m) => m.state.kind === 'ready')
-    .reduce((n, m) => n + m.entry.bytes, 0)
+    .reduce((n, m) => n + modelBytes(m.entry), 0)
 
   return (
     <section className="models">
       <h2>AI models</h2>
       <p className="muted">
-        Styles and tools for the photo editor. These run on this computer. Your photos never leave
+        Styles and tools for the photo editor, and for search. These run on this computer. Your photos never leave
         it. Some are free for non-commercial use only, as their licence says.
       </p>
       <p className="muted" data-testid="models-total">
@@ -119,7 +128,7 @@ function ModelRow(props: { m: ModelInfo; onAdd(): void; onRemove(): void }): Rea
         {entry.note && <small>{entry.note}</small>}
         {listed ? (
           <small>
-            {mb(entry.bytes)} · {link('licence', entry.licence)} · {link('source', 'Source')}
+            {mb(modelBytes(entry))} · {link('licence', entry.licence)} · {link('source', 'Source')}
           </small>
         ) : (
           <small>No longer listed</small>

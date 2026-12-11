@@ -6,10 +6,18 @@
 /**
  * style: restyle a photo. mask: find parts of it. erase: fill in what is brushed over. colorize: colour a grey photo.
  * upscale: enlarge. select: find the thing under clicked points (Tap to select). depth: how near each place is.
- * deblur: fix camera shake.
+ * deblur: fix camera shake. text: read words in photos (with `extra`, the second model: the reader).
  */
 export type ModelUse =
-  'style' | 'mask' | 'erase' | 'colorize' | 'upscale' | 'select' | 'depth' | 'deblur'
+  | 'style'
+  | 'mask'
+  | 'erase'
+  | 'colorize'
+  | 'upscale'
+  | 'select'
+  | 'depth'
+  | 'deblur'
+  | 'text'
 export type Range = '0..1' | '-1..1' | '0..255'
 
 /** How a picture goes into the model and comes out of it. Only these values are understood. */
@@ -45,6 +53,8 @@ export interface Recipe {
   scale?: 2 | 4
   /** An 'alpha' output is raw scores: turned into 0–1 by the logistic function. */
   sigmoid?: boolean
+  /** A text reader's characters, in the order of its outputs (after "nothing"; a space is added at the end). */
+  charset?: string
 }
 
 /** A part a mask model can find: the output classes that make it (for 'alpha', 1 is the cut-out and 0 the rest). */
@@ -68,7 +78,8 @@ const RECIPE_KEYS = [
   'invert',
   'output',
   'scale',
-  'sigmoid'
+  'sigmoid',
+  'charset'
 ]
 
 export interface ModelEntry {
@@ -85,6 +96,8 @@ export interface ModelEntry {
   /** File name of the sample picture beside the catalog. */
   sample: string
   note?: string
+  /** A second file the model needs (the text reader's recogniser), checked the same way. */
+  extra?: { url: string; bytes: number; sha256: string }
   /** Mask models: the parts they find. Read with partsOf. */
   parts?: Part[]
   /** Checked separately: an entry whose recipe this picx doesn't understand is listed as needing a newer picx. */
@@ -122,7 +135,8 @@ const USES: ModelUse[] = [
   'upscale',
   'select',
   'depth',
-  'deblur'
+  'deblur',
+  'text'
 ]
 const RANGES: Range[] = ['0..1', '-1..1', '0..255']
 
@@ -152,6 +166,7 @@ export function recipeSupported(r: unknown): r is Recipe {
     return false
   if (r.scale !== undefined && r.scale !== 2 && r.scale !== 4) return false
   if (r.sigmoid !== undefined && typeof r.sigmoid !== 'boolean') return false
+  if (r.charset !== undefined && !str(r.charset, 5000)) return false
   if (r.layout !== 'nchw' && r.layout !== 'nhwc') return false
   if (!RANGES.includes(r.range as Range)) return false
   if (r.outRange !== undefined && !RANGES.includes(r.outRange as Range)) return false
@@ -175,6 +190,19 @@ function parseEntry(x: unknown): ModelEntry | null {
     return null
   if (e.note !== undefined && !str(e.note, 300)) return null
   if (!isObj(e.recipe)) return null
+  const more = e.extra
+  if (
+    more !== undefined &&
+    !(
+      isObj(more) &&
+      https(more.url) &&
+      Number.isInteger(more.bytes) &&
+      (more.bytes as number) > 0 &&
+      typeof more.sha256 === 'string' &&
+      /^[0-9a-f]{64}$/.test(more.sha256)
+    )
+  )
+    return null
   return {
     id: e.id,
     group: e.group,
@@ -189,6 +217,9 @@ function parseEntry(x: unknown): ModelEntry | null {
     sample: e.sample,
     ...(e.note !== undefined ? { note: e.note as string } : {}),
     ...(Array.isArray(e.parts) ? { parts: e.parts as Part[] } : {}),
+    ...(isObj(more)
+      ? { extra: { url: more.url as string, bytes: more.bytes as number, sha256: more.sha256 as string } }
+      : {}),
     recipe: e.recipe as unknown as Recipe
   }
 }
@@ -226,6 +257,9 @@ export function parseCatalog(json: unknown): Catalog | null {
     models
   }
 }
+
+/** What downloading a model takes: its file and, if any, its second file. */
+export const modelBytes = (e: ModelEntry): number => e.bytes + (e.extra?.bytes ?? 0)
 
 export const BUILTIN_STYLES = [
   { id: 'fx-cartoon', name: 'Cartoon' },

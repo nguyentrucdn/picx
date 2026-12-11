@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from .stylize import _fit, _from_output, _load, _session, _to_input
+from .stylize import IMAGENET_MEAN, IMAGENET_STD, _fit, _from_output, _load, _session, _to_input
 
 MASK_MAX_SIDE = 4096  # masks are drawn as textures: no need to be sharper than this
 
@@ -326,3 +326,113 @@ def deblur(photo: str, model: str, recipe: dict, out: str, tile: int = DEBLUR_TI
         result = np.asarray(im, np.float32) + up
     _save(Image.fromarray(np.clip(np.rint(result), 0, 255).astype(np.uint8)), out)
     return {"width": im.width, "height": im.height}
+
+
+# --- reading text --------------------------------------------------------------------------------------------------------
+# PaddleOCR's way: a detector marks where text is (a probability per pixel), each line is cut out and a recogniser reads
+# it (CTC: a character or "nothing" per column). Lines are taken as upright boxes: tilted text reads less well.
+TEXT_DET_THRESH = 0.3  # a pixel is text above this
+TEXT_BOX_THRESH = 0.6  # a box is kept when its pixels average this
+TEXT_UNCLIP = 1.5  # boxes are grown by area × this / perimeter (the detector marks only the middle of the letters)
+TEXT_MIN_SCORE = 0.5  # a line is kept when the recogniser is this sure of it on average
+TEXT_REC_HEIGHT = 48
+TEXT_REC_MAX_WIDTH = 1600
+_IMAGENET = (np.array(IMAGENET_MEAN, np.float32), np.array(IMAGENET_STD, np.float32))
+
+
+def _components(bitmap: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Boxes (x0, y0, x1, y1, exclusive) around the 8-connected parts of a 2-D bool array, from its runs of True."""
+    parent: list[int] = []
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    runs: list[tuple[int, int, int]] = []  # row, start, end (exclusive)
+    prev: list[int] = []  # run indices on the row above
+    for y in range(bitmap.shape[0]):
+        row = bitmap[y]
+        if not row.any():
+            prev = []
+            continue
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], row.view(np.int8), [0]))))
+        cur = []
+        for s, e in zip(edges[::2], edges[1::2]):
+            i = len(runs)
+            runs.append((y, int(s), int(e)))
+            parent.append(i)
+            for j in prev:
+                _, ps, pe = runs[j]
+                if ps <= e and pe >= s:  # touching, diagonals included
+                    a, b = find(i), find(j)
+                    if a != b:
+                        parent[a] = b
+            cur.append(i)
+        prev = cur
+    boxes: dict[int, list[int]] = {}
+    for i, (y, s, e) in enumerate(runs):
+        r = find(i)
+        b = boxes.get(r)
+        if b is None:
+            boxes[r] = [s, y, e, y + 1]
+        else:
+            b[0], b[1], b[2], b[3] = min(b[0], s), min(b[1], y), max(b[2], e), max(b[3], y + 1)
+    return [tuple(b) for b in boxes.values()]  # type: ignore[misc]
+
+
+def _ctc(probs: np.ndarray, charset: str) -> tuple[str, float]:
+    """The text a recogniser's output (columns × classes; class 0 is "nothing", class k the charset's k-th) reads, and
+    how sure it is (the mean of the chosen characters' probabilities)."""
+    best = probs.argmax(axis=1)
+    sure = probs.max(axis=1)
+    chars, scores = [], []
+    last = 0
+    for k, p in zip(best, sure):
+        if k != last and k != 0 and k <= len(charset):
+            chars.append(charset[k - 1])
+            scores.append(float(p))
+        last = k
+    return "".join(chars), (sum(scores) / len(scores) if scores else 0.0)
+
+
+def read_text(photo: str, det_model: str, rec_model: str, recipe: dict) -> dict:
+    """The text in a photo: its lines (text, how sure, box in 0–1 of the photo), top to bottom, and all of it as one
+    string."""
+    det, rec = _session(det_model), _session(rec_model)
+    im = _load(photo)
+    w, h = im.size
+    s = min(1.0, int(recipe.get("maxSide") or 960) / max(w, h))
+    m = int(recipe.get("multiple") or 32)
+    dw, dh = max(m, round(w * s / m) * m), max(m, round(h * s / m) * m)
+    a = np.asarray(im.resize((dw, dh), Image.Resampling.BILINEAR), np.float32)[..., ::-1] / 255.0  # BGR, as Paddle reads
+    a = (a - _IMAGENET[0]) / _IMAGENET[1]
+    prob = np.asarray(det.run(None, {det.get_inputs()[0].name: a.transpose(2, 0, 1)[None].astype(np.float32)})[0], np.float32)
+    prob = prob.reshape(prob.shape[-2], prob.shape[-1])
+    charset = str(recipe["charset"]) + " "
+    lines = []
+    for x0, y0, x1, y1 in _components(prob > TEXT_DET_THRESH):
+        bw, bh = x1 - x0, y1 - y0
+        if min(bw, bh) < 3 or prob[y0:y1, x0:x1].mean() < TEXT_BOX_THRESH * 0.5:
+            continue
+        if float(prob[y0:y1, x0:x1][prob[y0:y1, x0:x1] > TEXT_DET_THRESH].mean()) < TEXT_BOX_THRESH:
+            continue
+        grow = bw * bh * TEXT_UNCLIP / (2 * (bw + bh))
+        # back to the photo's pixels, grown
+        fx, fy = w / dw, h / dh
+        l, t = max(0.0, (x0 - grow) * fx), max(0.0, (y0 - grow) * fy)
+        r, b = min(float(w), (x1 + grow) * fx), min(float(h), (y1 + grow) * fy)
+        if b - t > 1.5 * (r - l):  # standing up: not read
+            continue
+        crop = im.crop((round(l), round(t), round(r), round(b)))
+        cw = min(TEXT_REC_MAX_WIDTH, max(TEXT_REC_HEIGHT // 4, round(crop.width * TEXT_REC_HEIGHT / max(1, crop.height))))
+        c = np.asarray(crop.resize((cw, TEXT_REC_HEIGHT), Image.Resampling.BILINEAR), np.float32)[..., ::-1]
+        c = (c / 255.0 - 0.5) / 0.5
+        out = np.asarray(rec.run(None, {rec.get_inputs()[0].name: c.transpose(2, 0, 1)[None].astype(np.float32)})[0], np.float32)
+        text, score = _ctc(out.reshape(out.shape[-2], out.shape[-1]), charset)
+        text = " ".join(text.split())
+        if score >= TEXT_MIN_SCORE and any(ch.isalnum() for ch in text):  # not a stray mark read as a plus
+            lines.append({"text": text, "score": round(score, 3), "box": [l / w, t / h, (r - l) / w, (b - t) / h]})
+    lines.sort(key=lambda x: (round(x["box"][1] * 20), x["box"][0]))
+    return {"text": "\n".join(x["text"] for x in lines), "lines": lines}

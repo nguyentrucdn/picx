@@ -44,6 +44,8 @@ import { lanAddress, PhoneSync } from './phone/sync'
 import { networkInterfaces } from 'os'
 import { FolderOverlapError, listFolders } from './library/folders'
 import { getById } from './library/media'
+import { Places, namePlaces } from './places'
+import { TextReader } from './textReader'
 import { spawn } from 'child_process'
 
 if (process.env.PICX_USER_DATA) app.setPath('userData', process.env.PICX_USER_DATA)
@@ -88,6 +90,7 @@ if (isPrimary) received.push(...filesFromArgs(process.argv, process.cwd()))
 let service: LibraryService | null = null
 let engine: EngineSupervisor | null = null
 let analysis: AnalysisService | null = null
+let textReader: TextReader | null = null
 let updates: UpdateService | null = null
 let phones: PhoneService | null = null
 let sync: PhoneSync | null = null
@@ -172,6 +175,18 @@ app.whenReady().then(async () => {
     source: async (t) => (t.startsWith('clip-') ? keeper.file(t.slice(5)) : fullResFile(db, userData, tokens, Number(t)))
   })
   models.store.on('change', () => broadcast(EVT_MODELS))
+  // Words in photos, read in the background once the text model is downloaded (newest photos first).
+  textReader = new TextReader({
+    db,
+    store: models.store,
+    catalog: models.catalog,
+    engine,
+    source: (id) => fullResFile(db, userData, tokens, id),
+    enabled: () => process.env.PICX_AUTO_TEXT !== '0' && getSettings(db).autoAnalysis
+  })
+  textReader.on('progress', () => service?.changed())
+  models.store.on('change', () => textReader?.kick())
+  setTimeout(() => textReader?.kick(), 5000)
   handlePicxProtocol(db, userData, tokens, quick, (id, original) => (original ? keeper.file(id) : keeper.shown(id)), models.routes)
   analysis = new AnalysisService(db, engine, {
     autoEnabled: () => process.env.PICX_AUTO_ANALYSIS !== '0' && getSettings(db).autoAnalysis
@@ -181,8 +196,31 @@ app.whenReady().then(async () => {
     broadcast(EVT_GROUPS_CHANGED)
     service?.changed()
   })
+  // Place names for photos' locations, from the bundled list: soon after launch, and when new photos are indexed. In
+  // batches, so the app stays responsive the first time a large library is named.
+  let places: Places | null = null
+  let naming = false
+  const nameAll = (): void => {
+    if (naming) return
+    naming = true
+    const step = (): void => {
+      try {
+        places ??= Places.fromFile(join(process.env.PICX_RESOURCES!, 'places', 'places.tsv.gz'))
+        if (namePlaces(db, places, 500) === 500) return void setTimeout(step, 0)
+      } catch (err) {
+        console.warn('picx: naming places failed', err)
+      }
+      naming = false
+    }
+    step()
+  }
+  setTimeout(nameAll, 2000)
   service.thumbs.on('progress', (remaining: number) => {
-    if (remaining === 0) analysis?.onThumbsDrained()
+    if (remaining === 0) {
+      analysis?.onThumbsDrained()
+      nameAll()
+      textReader?.kick()
+    }
   })
   // Updates (§5.1): the only internet connection, off when the user turns it off; never in dev builds.
   let selfUpdateFlag = false
@@ -429,7 +467,7 @@ app.whenReady().then(async () => {
     {
       onSettingsChanged: (now) => (now.keepClipboard ? clipWatcher.start() : clipWatcher.stop()),
       updates,
-      canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), video: videoEditor, tokens, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
+      canSelfUpdate: () => selfUpdate, phones, sync, search: new ContentSearch(db, engine), unread: () => textReader?.unread() ?? 0, video: videoEditor, tokens, onVideoProgress: (p) => broadcast(EVT_VIDEO_PROGRESS, p) }
   )
   if (received.length) openFiles([...new Set(received.splice(0))])
   else openLibrary()

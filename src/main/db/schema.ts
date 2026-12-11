@@ -1,5 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite'
 
+/** Text folded for matching place names: lower case, without accents (Đà Nẵng → da nang). */
+export function foldText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+}
+
 /** Text used by search: NFC-normalized, lowercased in JS (SQLite lower() is ASCII-only). */
 export function searchText(path: string, cameraModel: string | null): string {
   return `${path}\n${cameraModel ?? ''}`.normalize('NFC').toLowerCase()
@@ -262,5 +271,18 @@ export const migrations: Migration[] = [
   );
   CREATE INDEX phone_sent_sha ON phone_sent(sha256);
   CREATE INDEX phone_items_content ON phone_items(content_hash, size);
+  `,
+  // Where a photo was taken, named (town, region, country) from its location; NULL until looked up, '' for nowhere
+  // named. place_search: the same, folded for search (lower case, no accents). photo_text: words read in a photo by
+  // the text model, for the photo's contents at the time (content_hash), lower case, one line per line of text.
+  `
+  ALTER TABLE media ADD COLUMN place TEXT;
+  ALTER TABLE media ADD COLUMN place_search TEXT;
+  CREATE TABLE photo_text (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    text TEXT NOT NULL,
+    read_at INTEGER NOT NULL
+  );
   `
 ]

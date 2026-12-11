@@ -52,7 +52,8 @@ export interface PicxInvokeApi {
   listFolders(): Promise<Folder[]>
   queryMedia(q: MediaQuery, offset: number, limit: number): Promise<MediaItem[]>
   /** Photos that look like these words: `token` goes in MediaQuery.search (null: content search can't run). */
-  searchContent(text: string): Promise<{ token: number | null; unanalyzed: number }>
+  /** unread: photos whose words (text in photos) aren't read yet. */
+  searchContent(text: string): Promise<{ token: number | null; unanalyzed: number; unread?: number }>
   countMedia(q: MediaQuery): Promise<number>
   timeline(q: MediaQuery): Promise<TimelineBucket[]>
   getMedia(id: number): Promise<MediaDetail | null>

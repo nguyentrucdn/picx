@@ -55,11 +55,18 @@ export class ModelStore extends EventEmitter {
     return out
   }
 
-  /** The model's file, when downloaded and checked. */
+  /** The model's file, when downloaded and checked (with its second file, when it has one). */
   file(id: string): string | null {
     if (!MODEL_ID.test(id)) return null
     const f = this.path(id)
+    const entry = this.opts.catalog.current().models.find((m) => m.id === id)
+    if (entry?.extra && !existsSync(this.extraPath(id))) return null
     return existsSync(f) && !this.downloads.has(id) ? f : null
+  }
+
+  /** The model's second file, when it has one and it is downloaded. */
+  extraFile(id: string): string | null {
+    return this.file(id) && existsSync(this.extraPath(id)) ? this.extraPath(id) : null
   }
 
   /** Download and check a listed model; failures end in the 'failed' state rather than throwing. */
@@ -89,6 +96,8 @@ export class ModelStore extends EventEmitter {
     }
     await rm(this.path(id), { force: true })
     await rm(`${this.path(id)}.part`, { force: true })
+    await rm(this.extraPath(id), { force: true })
+    await rm(`${this.extraPath(id)}.part`, { force: true })
     if (existsSync(this.opts.styledCache)) {
       for (const f of readdirSync(this.opts.styledCache)) {
         if (styledStyle(f) === id) await rm(join(this.opts.styledCache, f), { force: true })
@@ -108,6 +117,10 @@ export class ModelStore extends EventEmitter {
 
   private path(id: string): string {
     return join(this.opts.dir, `${id}.onnx`)
+  }
+
+  private extraPath(id: string): string {
+    return join(this.opts.dir, `${id}.2.onnx`)
   }
 
   private onDisk(): string[] {
@@ -140,11 +153,44 @@ export class ModelStore extends EventEmitter {
 
   private async download(entry: ModelEntry, signal: AbortSignal): Promise<void> {
     const release = await this.slot()
-    const part = `${this.path(entry.id)}.part`
+    const files = [
+      { url: entry.url, bytes: entry.bytes, sha256: entry.sha256, dest: this.path(entry.id) },
+      ...(entry.extra ? [{ ...entry.extra, dest: this.extraPath(entry.id) }] : [])
+    ]
+    const total = files.reduce((n, f) => n + f.bytes, 0)
+    let before = 0
     try {
       if (signal.aborted) throw new Error('cancelled')
       mkdirSync(this.opts.dir, { recursive: true })
-      const res = await this.fetchFn(entry.url, { signal, redirect: 'follow' })
+      for (const f of files) {
+        if (!existsSync(f.dest))
+          await this.fetchChecked(f, signal, (got) =>
+            this.setState(entry.id, { kind: 'downloading', fraction: (before + got) / total })
+          )
+        before += f.bytes
+      }
+      this.states.set(entry.id, { kind: 'ready' })
+    } catch (err) {
+      if (signal.aborted) this.states.delete(entry.id)
+      else
+        this.states.set(entry.id, {
+          kind: 'failed',
+          reason: err instanceof Error ? err.message : String(err)
+        })
+    } finally {
+      release()
+    }
+  }
+
+  /** Download one file to `dest`, checking its size and sha256; nothing is left behind if it fails. */
+  private async fetchChecked(
+    f: { url: string; bytes: number; sha256: string; dest: string },
+    signal: AbortSignal,
+    progress: (got: number) => void
+  ): Promise<void> {
+    const part = `${f.dest}.part`
+    try {
+      const res = await this.fetchFn(f.url, { signal, redirect: 'follow' })
       if (!res.ok || !res.body) throw new Error(`The download failed (${res.status})`)
       const hash = createHash('sha256')
       const fh = await open(part, 'w')
@@ -156,7 +202,7 @@ export class ModelStore extends EventEmitter {
           const { done, value } = await reader.read()
           if (done) break
           got += value.length
-          if (got > entry.bytes) {
+          if (got > f.bytes) {
             await reader.cancel()
             throw new Error('The download is bigger than expected; the check failed')
           }
@@ -164,27 +210,18 @@ export class ModelStore extends EventEmitter {
           await fh.write(value)
           if (Date.now() - shown >= PROGRESS_MS) {
             shown = Date.now()
-            this.setState(entry.id, { kind: 'downloading', fraction: got / entry.bytes })
+            progress(got)
           }
         }
       } finally {
         await fh.close()
       }
-      if (got !== entry.bytes) throw new Error('The download is incomplete; the check failed')
-      if (hash.digest('hex') !== entry.sha256)
-        throw new Error("The downloaded file didn't pass the check")
-      await rename(part, this.path(entry.id))
-      this.states.set(entry.id, { kind: 'ready' })
+      if (got !== f.bytes) throw new Error('The download is incomplete; the check failed')
+      if (hash.digest('hex') !== f.sha256) throw new Error("The downloaded file didn't pass the check")
+      await rename(part, f.dest)
     } catch (err) {
       await rm(part, { force: true })
-      if (signal.aborted) this.states.delete(entry.id)
-      else
-        this.states.set(entry.id, {
-          kind: 'failed',
-          reason: err instanceof Error ? err.message : String(err)
-        })
-    } finally {
-      release()
+      throw err
     }
   }
 }

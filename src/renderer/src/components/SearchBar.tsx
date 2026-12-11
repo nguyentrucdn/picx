@@ -22,6 +22,12 @@ export function SearchBar(): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [cameras] = useLibraryData(() => window.picx.listCameras(), [], [] as string[])
 
+  // searched from elsewhere (a place in the Info panel): show it here
+  const [shown, setShown] = useState(query.text ?? '')
+  if ((query.text ?? '') !== shown) {
+    setShown(query.text ?? '')
+    setText(query.text ?? '')
+  }
   useEffect(() => {
     const t = setTimeout(() => {
       if ((query.text ?? '') !== text) setQuery({ text: text || undefined })
@@ -37,7 +43,7 @@ export function SearchBar(): React.JSX.Element {
     <div className="searchbar">
       <input
         type="search"
-        placeholder="Search photos by content, name, folder, camera"
+        placeholder="Search photos by content, place, words, name, folder, camera"
         value={text}
         onChange={(e) => setText(e.target.value)}
         data-testid="search"
