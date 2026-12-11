@@ -29,6 +29,14 @@ Besides styles (`use: "style"`), the catalog lists models for the editor's AI to
 - `use: "erase"`: LaMa-style filling in; inputs a picture and a mask (1 where to fill) at `fixed` size.
 - `use: "colorize"`: `output: "ab"`, Lab a and b for a grey picture; picx keeps the photo's own lightness.
 - `use: "upscale"`: `scale: 4`, run in tiles on the exported picture.
+- `use: "select"`: Tap to select, shaped like EfficientSAM: inputs the picture at `fixed` size, point coordinates
+  (`1 × 1 × N × 2`, in pixels of that size) and labels (`1 × 1 × N`: 1 adds, 0 takes away, −1 unused); outputs three
+  candidate masks (scores, the edge at 0) and how good each is.
+- `use: "depth"`: relative nearness, like Depth Anything (bigger is nearer), one channel at the input's size.
+- `use: "deblur"`: a picture in, the same picture with shake fixed out (NAFNet); run in tiles at most `maxSide`, at
+  least 448 px each way.
+
+`norm: "center"` subtracts 0.5 after `range` 0..1 (RMBG).
 
 `engine/scripts/convert_ai_tools.py` makes the colourise and enlarge models from their authors' weights (they are
 attached to `models-v1`); `check_models.py` runs every kind and puts the results on its contact sheet.

@@ -4,7 +4,13 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import sharp from 'sharp'
 import { describe, expect, test } from 'vitest'
-import { AiService, aiResponse, strokesHash } from '../../src/main/models/aiTools'
+import {
+  AiService,
+  aiResponse,
+  parsePoints,
+  pointsSpec,
+  strokesHash
+} from '../../src/main/models/aiTools'
 import { CatalogSource } from '../../src/main/models/catalog'
 import { ModelStore } from '../../src/main/models/store'
 
@@ -51,12 +57,15 @@ async function setup() {
     }),
     entry('lama', 'erase', { recipe: { ...recipe, fixed: [512, 512] } }),
     entry('ddcolor', 'colorize', { recipe: { ...recipe, output: 'ab' } }),
-    entry('esrgan', 'upscale', { recipe: { ...recipe, scale: 4 } })
+    entry('esrgan', 'upscale', { recipe: { ...recipe, scale: 4 } }),
+    entry('esam', 'select', { recipe: { ...recipe, fixed: [1024, 1024] } }),
+    entry('dav2', 'depth'),
+    entry('nafnet', 'deblur')
   ]
   await writeFile(join(bundled, 'catalog.json'), JSON.stringify({ version: 1, models }))
   const dir = join(root, 'models')
   await mkdir(dir, { recursive: true })
-  for (const m of ['scene', 'lama', 'ddcolor', 'esrgan'])
+  for (const m of ['scene', 'lama', 'ddcolor', 'esrgan', 'esam', 'dav2', 'nafnet'])
     await writeFile(join(dir, `${m}.onnx`), 'model')
   const catalog = new CatalogSource({ bundled, dir, remote: null })
   const cache = join(root, 'cache')
@@ -73,6 +82,13 @@ async function setup() {
       if (method === 'upscale') {
         await sharp(String(p.png)).resize(80, 60).png().toFile(String(p.out))
         return { width: 80, height: 60 }
+      }
+      if (method === 'select') {
+        for (const [k, c] of ['#000000', '#808080', '#ffffff'].entries())
+          await sharp({ create: { width: 40, height: 30, channels: 3, background: c } })
+            .png()
+            .toFile(`${p.out}-${k}.png`)
+        return { best: 2 }
       }
       await sharp({ create: { width: 40, height: 30, channels: 3, background: '#ff0000' } })
         .png()
@@ -215,5 +231,52 @@ describe('reading back', () => {
       h: 0.5
     })
     expect(e.file.startsWith(join(cache, 'erase'))).toBe(true)
+  })
+
+  test('tap to select: three candidates made once per set of clicks, the best one by default', async () => {
+    const { ai, calls } = await setup()
+    const pts = [
+      { x: 0.25, y: 0.5, on: true },
+      { x: 0.75, y: 0.1, on: false }
+    ]
+    const r = await ai.select('7', 'esam', pts)
+    expect('files' in r && r.files.length === 3 && r.best === 2).toBe(true)
+    expect(calls[0]).toMatchObject({ method: 'select', points: pts })
+    await ai.select('7', 'esam', pts)
+    expect(calls).toHaveLength(1)
+    await ai.select('7', 'esam', pts.slice(0, 1))
+    expect(calls).toHaveLength(2)
+    expect(await ai.select('7', 'dav2', pts)).toEqual({ missing: 'model' })
+
+    const spec = pointsSpec(pts)
+    expect(spec).toBe('0.25~0.5~1_0.75~0.1~0')
+    expect(parsePoints(spec)).toEqual(pts)
+    expect(parsePoints('1.5~0~1')).toBeNull()
+    expect(parsePoints(Array(7).fill('0~0~1').join('_'))).toBeNull()
+    const auto = await aiResponse(`picx://select/7/esam/${spec}/auto`, ai)
+    expect(auto!.status).toBe(200)
+    expect(auto!.headers.get('x-picx-pick')).toBe('2')
+    const { data } = await sharp(new Uint8Array(await auto!.arrayBuffer()))
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    expect(data[0]).toBe(255)
+    const small = await aiResponse(`picx://select/7/esam/${spec}/0`, ai)
+    expect(small!.headers.get('x-picx-pick')).toBe('0')
+    expect((await aiResponse(`picx://select/7/esam/${spec}/3`, ai))!.status).toBe(404)
+    expect((await aiResponse(`picx://select/7/esam/nope/auto`, ai))!.status).toBe(404)
+  })
+
+  test('depth and fixed shake are made once per photo by their downloaded models', async () => {
+    const { ai, calls } = await setup()
+    const d = await ai.depth('7')
+    await ai.depth('7')
+    const s = await ai.deblurred('7')
+    expect(calls.map((c) => c.method)).toEqual(['depth', 'deblur'])
+    expect('file' in d && d.file.includes('/depth/')).toBe(true)
+    expect('file' in s && s.file.includes('/deblurred/')).toBe(true)
+    expect((await aiResponse('picx://depth/7', ai))!.status).toBe(200)
+    expect((await aiResponse('picx://deblurred/7', ai))!.status).toBe(200)
+    const gone = await aiResponse('picx://depth/8', ai)
+    expect([gone!.status, gone!.headers.get('x-picx-missing')]).toEqual([404, 'photo'])
   })
 })

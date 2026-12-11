@@ -3,7 +3,13 @@
  * which need no model.
  */
 
-export type ModelUse = 'style' | 'mask' | 'erase' | 'colorize' | 'upscale'
+/**
+ * style: restyle a photo. mask: find parts of it. erase: fill in what is brushed over. colorize: colour a grey photo.
+ * upscale: enlarge. select: find the thing under clicked points (Tap to select). depth: how near each place is.
+ * deblur: fix camera shake.
+ */
+export type ModelUse =
+  'style' | 'mask' | 'erase' | 'colorize' | 'upscale' | 'select' | 'depth' | 'deblur'
 export type Range = '0..1' | '-1..1' | '0..255'
 
 /** How a picture goes into the model and comes out of it. Only these values are understood. */
@@ -23,8 +29,11 @@ export interface Recipe {
   styleImage?: { size: number }
   /** False when the model takes one picture without a batch dimension. Default true. */
   batch?: boolean
-  /** 'imagenet': after `range` 0..1, subtract the ImageNet mean and divide by its spread. */
-  norm?: 'imagenet'
+  /**
+   * 'imagenet': after `range` 0..1, subtract the ImageNet mean and divide by its spread. 'center': after 0..1,
+   * subtract 0.5.
+   */
+  norm?: 'imagenet' | 'center'
   /** The output is light where it should be dark (drawings as white lines on black). */
   invert?: boolean
   /**
@@ -105,7 +114,16 @@ export interface ModelInfo {
 }
 
 export const MODEL_ID = /^[a-z0-9-]{1,40}$/
-const USES: ModelUse[] = ['style', 'mask', 'erase', 'colorize', 'upscale']
+const USES: ModelUse[] = [
+  'style',
+  'mask',
+  'erase',
+  'colorize',
+  'upscale',
+  'select',
+  'depth',
+  'deblur'
+]
 const RANGES: Range[] = ['0..1', '-1..1', '0..255']
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
@@ -129,7 +147,7 @@ export function recipeSupported(r: unknown): r is Recipe {
   if (Object.keys(r).some((k) => !RECIPE_KEYS.includes(k))) return false
   if (r.batch !== undefined && typeof r.batch !== 'boolean') return false
   if (r.invert !== undefined && typeof r.invert !== 'boolean') return false
-  if (r.norm !== undefined && r.norm !== 'imagenet') return false
+  if (r.norm !== undefined && r.norm !== 'imagenet' && r.norm !== 'center') return false
   if (r.output !== undefined && !['image', 'classes', 'alpha', 'ab'].includes(r.output as string))
     return false
   if (r.scale !== undefined && r.scale !== 2 && r.scale !== 4) return false
@@ -196,6 +214,8 @@ export function parseCatalog(json: unknown): Catalog | null {
   if (json.updated !== undefined && !str(json.updated, 40)) return null
   const models: ModelEntry[] = []
   for (const m of json.models) {
+    // a kind of model from a newer picx: not offered here, and no reason to refuse the rest
+    if (isObj(m) && typeof m.use === 'string' && !USES.includes(m.use as ModelUse)) continue
     const e = parseEntry(m)
     if (!e || models.some((o) => o.id === e.id)) return null
     models.push(e)

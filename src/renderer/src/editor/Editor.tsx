@@ -41,17 +41,22 @@ import { HueMixer, RangeSlider } from './HueMixer'
 import { loadStyled, styleTarget } from './styled'
 import {
   loadColorized,
+  loadDeblurred,
+  loadDepth,
   loadErasure,
-  loadErasures,
   loadMask,
-  loadMasks,
+  loadReplacePhoto,
   maskKey,
+  needsDepth,
+  prepareAi,
+  replacePhotosOf,
   type Patch
 } from './aiResults'
 import { sizeText } from './aiParts'
 import { StylesPanel } from './StylesPanel'
+import { DownloadRow } from './ModelGate'
 import { useStyleModels } from './useStyleModels'
-import { isBuiltinStyle } from '@shared/models'
+import { isBuiltinStyle, type ModelInfo } from '@shared/models'
 import { drawMarks, photoAt, prepareStickers, stickerFrame, upright, withMarks } from './marks'
 import { StickerOverlay } from './StickerOverlay'
 import { accessory, placeAccessory } from './accessories'
@@ -128,19 +133,15 @@ export async function renderToJpeg(
   quality = 0.9
 ): Promise<Uint8Array> {
   const styled = await loadStyled(target, p.style)
-  const masks = await loadMasks(target, p)
-  const erased = await loadErasures(target, p)
-  const colour = await loadColorized(target, p)
   const out = outputSize(source.width, source.height, p)
   const s = Math.min(1, maxSide / Math.max(out.w, out.h))
   const canvas = new OffscreenCanvas(1, 1)
   const r = new EditRenderer(canvas)
+  let free = (): void => undefined
   try {
     r.setSource(source, source.width, source.height)
     if (styled && 'image' in styled) r.setStyled(styled.image)
-    for (const [area, img] of masks) r.setAreaMask(area, img)
-    for (const [e, patch] of erased) r.setErasure(e, patch)
-    if (colour && 'image' in colour) r.setColorized(colour.image)
+    free = await prepareAi(r, target, p)
     const w = Math.max(1, Math.round(out.w * s))
     const h = Math.max(1, Math.round(out.h * s))
     r.render(p, w, h)
@@ -155,10 +156,52 @@ export async function renderToJpeg(
   } finally {
     r.dispose()
     if (styled && 'image' in styled) styled.image.close()
-    for (const img of masks.values()) img.close()
-    for (const x of erased.values()) x.image.close()
-    if (colour && 'image' in colour) colour.image.close()
+    free()
   }
+}
+
+/**
+ * A picture an AI model makes from the whole photo (depth, shake fixed), loaded while `key` names a ready model (''
+ * for none) and kept once made, so turning a slider back up is instant. `give` hands it to the renderer.
+ */
+function useAiPicture(
+  key: string,
+  target: string | null,
+  load: () => Promise<{ image: ImageBitmap } | { missing: string } | { error: string } | null>,
+  on: { give(img: ImageBitmap | null): void; ready(): void; failed(): void }
+): { image: React.MutableRefObject<ImageBitmap | null>; making: boolean } {
+  const image = useRef<ImageBitmap | null>(null)
+  const madeFor = useRef('')
+  const [making, setMaking] = useState(false)
+  useEffect(() => {
+    if (!key || madeFor.current === `${key}|${target}`) return
+    madeFor.current = `${key}|${target}`
+    image.current?.close()
+    image.current = null
+    on.give(null)
+    let alive = true
+    setMaking(true)
+    void load().then((r) => {
+      if (alive) setMaking(false)
+      if (!r) return
+      if (!alive) {
+        if ('image' in r) r.image.close()
+        return
+      }
+      if ('image' in r) {
+        image.current = r.image
+        on.give(r.image)
+        on.ready()
+      } else on.failed()
+    })
+    return () => {
+      alive = false
+      madeFor.current = ''
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, target])
+  useEffect(() => () => image.current?.close(), [])
+  return { image, making }
 }
 
 /** Edit a library photo, or a picture of the Clipboard page (whose edits stay with it, out of the library). */
@@ -196,6 +239,10 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const [areaId, setAreaId] = useState<string | null>(null)
   const [areaBrush, setAreaBrush] = useState<BrushState>({ mode: null, size: 0.04 })
   const [showArea, setShowArea] = useState(false)
+  /** Waiting for a click on the photo: where Lens blur should be sharp. */
+  const [picking, setPicking] = useState<'focus' | null>(null)
+  /** Tap to select areas: which of the model's three candidates is shown (0 smallest), by area id. */
+  const [picks, setPicks] = useState<Record<string, number>>({})
   const [sticker, setSticker] = useState<number | null>(null)
   /** Faces on this photo, asked for once, the first time an accessory is put on. */
   const faces = useRef<{ target: string; spots: Promise<FaceSpot[]> } | null>(null)
@@ -288,6 +335,9 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       for (const [id, m] of aiMasks.current) if (m.image) r.setAreaMask(id, m.image)
       for (const [id, m] of patches.current) if (m.patch) r.setErasure(id, m.patch)
       if (colorized.current.image) r.setColorized(colorized.current.image)
+      if (depthPic.image.current) r.setDepth(depthPic.image.current)
+      if (sharpPic.image.current) r.setDeblurred(sharpPic.image.current)
+      for (const [m, x] of replacePics.current) if (x.image) r.setReplacePhoto(m, x.image)
       renderer.current = r
       setLost(false)
       bump((n) => n + 1)
@@ -338,7 +388,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   const readyModel = (id: string): boolean =>
     models.some((m) => m.entry.id === id && m.state.kind === 'ready')
   const aiKey = params.areas
-    .filter((a) => a.kind === 'ai' && a.ai)
+    .filter((a) => a.kind === 'ai' && a.ai && (!a.ai.points || a.ai.points.length))
     .map((a) => `${a.id}:${maskKey(a)}:${readyModel(a.ai!.model)}`)
     .join(',')
   useEffect(() => {
@@ -371,6 +421,8 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         if ('image' in r) {
           now.image = r.image
           renderer.current?.setAreaMask(id, r.image)
+          const pick = r.pick
+          if (pick !== undefined) setPicks((s) => ({ ...s, [id]: pick }))
           set(id, null)
           bump((n) => n + 1)
         } else if ('missing' in r) set(id, 'missing')
@@ -480,6 +532,60 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
   }, [colorKey, styleTo])
   useEffect(() => () => colorized.current.image?.close(), [])
 
+  // Depth (lens blur, haze, near/far areas) and the photo with shake fixed: each made once per photo by its model.
+  const readyOf = (use: string): ModelInfo | null =>
+    models.find(
+      (m) => m.listed && m.supported && m.entry.use === use && m.state.kind === 'ready'
+    ) ?? null
+  const offerOf = (use: string): ModelInfo | null =>
+    readyOf(use) ?? models.find((m) => m.listed && m.supported && m.entry.use === use) ?? null
+  const depthModel = offerOf('depth')
+  const sharpModel = offerOf('deblur')
+  const depthKey = needsDepth(params) && readyOf('depth') ? readyOf('depth')!.entry.id : ''
+  const sharpKey = params.deblur > 0 && readyOf('deblur') ? readyOf('deblur')!.entry.id : ''
+  const depthPic = useAiPicture(depthKey, styleTo, () => loadDepth(styleTo), {
+    give: (img) => renderer.current?.setDepth(img),
+    ready: () => bump((n) => n + 1),
+    failed: () => showNote('How far away things are couldn’t be worked out for this photo')
+  })
+  const sharpPic = useAiPicture(sharpKey, styleTo, () => loadDeblurred(styleTo), {
+    give: (img) => renderer.current?.setDeblurred(img),
+    ready: () => bump((n) => n + 1),
+    failed: () => showNote('Shake couldn’t be fixed on this photo')
+  })
+  const making = { depth: depthPic.making, deblur: sharpPic.making }
+
+  // Other library photos shown in areas (Replace › Photo), by media id.
+  const replacePics = useRef(new Map<number, { image: ImageBitmap | null }>())
+  const replaceKey = replacePhotosOf(params).join(',')
+  useEffect(() => {
+    const want = new Set(replaceKey ? replaceKey.split(',').map(Number) : [])
+    for (const m of want) {
+      if (replacePics.current.has(m)) continue
+      const slot: { image: ImageBitmap | null } = { image: null }
+      replacePics.current.set(m, slot)
+      void loadReplacePhoto(m).then((r) => {
+        if (replacePics.current.get(m) !== slot) {
+          if ('image' in r) r.image.close()
+          return
+        }
+        if ('image' in r) {
+          slot.image = r.image
+          renderer.current?.setReplacePhoto(m, r.image)
+          bump((n) => n + 1)
+        } else showNote('That photo couldn’t be opened')
+      })
+    }
+    for (const [m, x] of replacePics.current)
+      if (!want.has(m)) {
+        x.image?.close()
+        replacePics.current.delete(m)
+        renderer.current?.setReplacePhoto(m, null)
+      }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replaceKey])
+  useEffect(() => () => replacePics.current.forEach((x) => x.image?.close()), [])
+
   useLayoutEffect(() => {
     const el = stage.current
     if (!el) return
@@ -566,6 +672,11 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     setSticker(placed.length === 1 ? now.stickers.length : null)
     apply({ ...now, stickers: [...now.stickers, ...placed].slice(0, 100) })
   }
+  /** The distance (0 near … 1 far) at this place on the original photo; null while there is no depth. */
+  const focusAt = (x: number, y: number): number | null => {
+    const n = renderer.current?.nearnessAt(x, y)
+    return n == null ? null : 1 - n
+  }
   const setAdjust = (k: Adjustment, v: number): void =>
     apply({ ...params, [k]: v, preset: null }, k)
   const choosePreset = (id: string): void => {
@@ -620,6 +731,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
     if (t === tab) return
     if (tab === 'crop' && crop) applyCrop()
     setTools({ ...tools, tool: null })
+    setPicking(null)
     if (t === 'crop') startCrop()
     setTab(t)
   }
@@ -661,13 +773,15 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
         else startCrop()
       } else if (e.key === 'Enter' && crop) applyCrop()
       else if (e.key === 'Escape')
-        crop
-          ? setCrop(null)
-          : tools.tool
-            ? setTools({ ...tools, tool: null })
-            : sticker !== null && tab === 'markup'
-              ? setSticker(null)
-              : requestClose()
+        picking
+          ? setPicking(null)
+          : crop
+            ? setCrop(null)
+            : tools.tool
+              ? setTools({ ...tools, tool: null })
+              : sticker !== null && tab === 'markup'
+                ? setSticker(null)
+                : requestClose()
       else return
       e.preventDefault()
       e.stopPropagation()
@@ -726,7 +840,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
             <div className="viewer-msg">{error}</div>
           ) : (
             <div
-              className={`canvas-wrap ${shown.areas.some((a) => !a.hidden && a.replace?.color === 'transparent') ? 'see-through' : ''}`}
+              className={`canvas-wrap ${shown.areas.some((a) => !a.hidden && a.replace && 'color' in a.replace && a.replace.color === 'transparent') ? 'see-through' : ''}`}
               style={{ width: cssW, height: cssH }}
             >
               <canvas
@@ -790,6 +904,29 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                   aspect={cropAspect}
                   frameAspect={frameAspect}
                   onChange={(rect) => setCrop({ ...crop, rect })}
+                />
+              )}
+              {picking === 'focus' && src && !before && (
+                <div
+                  className="pick-overlay"
+                  data-testid="pick-overlay"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect()
+                    const [x, y] = outputToSource(
+                      src.width,
+                      src.height,
+                      shown,
+                      (e.clientX - r.left) / cssW,
+                      (e.clientY - r.top) / cssH
+                    )
+                    const focus = focusAt(x, y)
+                    if (focus == null) return showNote('Still finding how far away things are…')
+                    setPicking(null)
+                    apply({
+                      ...params,
+                      lensBlur: { amount: params.lensBlur.amount || 50, focus }
+                    })
+                  }}
                 />
               )}
               {before && <span className="before-tag">Before</span>}
@@ -927,7 +1064,101 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
                     onCommit={commit}
                   />
                 ))}
+                {depthModel &&
+                  (depthModel.state.kind === 'ready' ? (
+                    <Slider
+                      name="haze"
+                      label={making.depth && params.haze ? 'Haze (finding distances…)' : 'Haze'}
+                      value={params.haze}
+                      onChange={(v) => setAdjust('haze', v)}
+                      onCommit={commit}
+                    />
+                  ) : (
+                    <DownloadRow
+                      model={depthModel}
+                      what="Clear haze, or add mist, in the distance"
+                      testId="haze-download"
+                    />
+                  ))}
+                {sharpModel &&
+                  (sharpModel.state.kind === 'ready' ? (
+                    <Slider
+                      name="deblur"
+                      label={making.deblur ? 'Fix shake (about a minute…)' : 'Fix shake'}
+                      value={params.deblur}
+                      onChange={(v) => setAdjust('deblur', v)}
+                      onCommit={commit}
+                    />
+                  ) : (
+                    <DownloadRow
+                      model={sharpModel}
+                      what="Fix a photo blurred by a shaking camera"
+                      testId="deblur-download"
+                    />
+                  ))}
               </Section>
+              {depthModel && (
+                <Section id="lens" title="Lens blur" open={false}>
+                  {depthModel.state.kind === 'ready' ? (
+                    <>
+                      <RangeSlider
+                        label={
+                          making.depth && params.lensBlur.amount
+                            ? 'Blur (finding distances…)'
+                            : 'Blur'
+                        }
+                        min={0}
+                        max={100}
+                        value={params.lensBlur.amount}
+                        testId="lens-amount"
+                        onChange={(v) => {
+                          // the first time: focus on what is in the middle of the photo
+                          const first = params.lensBlur.amount === 0 && params.lensBlur.focus === 0
+                          const middle = first ? focusAt(0.5, 0.5) : null
+                          apply(
+                            {
+                              ...params,
+                              lensBlur: { amount: v, focus: middle ?? params.lensBlur.focus }
+                            },
+                            'lens-amount'
+                          )
+                        }}
+                        onCommit={commit}
+                      />
+                      <RangeSlider
+                        label="Focus: near … far"
+                        min={0}
+                        max={100}
+                        value={Math.round(params.lensBlur.focus * 100)}
+                        testId="lens-focus"
+                        onChange={(v) =>
+                          apply(
+                            { ...params, lensBlur: { ...params.lensBlur, focus: v / 100 } },
+                            'lens-focus'
+                          )
+                        }
+                        onCommit={commit}
+                      />
+                      <div className="presets">
+                        <button
+                          className={picking === 'focus' ? 'on' : ''}
+                          data-testid="pick-focus"
+                          onClick={() => setPicking(picking === 'focus' ? null : 'focus')}
+                          title="Click the photo where it should be sharp"
+                        >
+                          {picking === 'focus' ? 'Click the photo…' : 'Pick focus'}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <DownloadRow
+                      model={depthModel}
+                      what="Blur by distance, like a camera lens"
+                      testId="lens-download"
+                    />
+                  )}
+                </Section>
+              )}
               <Section id="curves" title="Curves" open={false}>
                 <CurvesEditor
                   curves={params.curves}
@@ -1060,6 +1291,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
               onCommit={commit}
               models={models}
               aiState={aiState}
+              picks={picks}
             />
           )}
           {tab === 'styles' && (

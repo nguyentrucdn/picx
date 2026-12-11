@@ -186,3 +186,143 @@ def upscale(png: str, model: str, recipe: dict, scale: int, out: str, tile: int 
         result.putalpha(alpha.resize((tw, th), Image.Resampling.LANCZOS))
     _save(result, out)
     return {"width": tw, "height": th}
+
+
+# --- tap to select -----------------------------------------------------------------------------------------------------
+def select(photo: str, model: str, recipe: dict, points: list[dict], out: str) -> dict:
+    """Find the thing under the clicked points (EfficientSAM-style: picture, point coordinates and labels in; three
+    candidate masks and their predicted quality out). Writes the candidates, smallest first, as `<out>-0.png`,
+    `-1.png`, `-2.png` (8-bit grey, the photo's upright size, at most MASK_MAX_SIDE) and returns which is best."""
+    if not points:
+        raise ValueError("no points")
+    sess = _session(model)
+    im = _load(photo)
+    fw, fh = (int(v) for v in recipe["fixed"]) if recipe.get("fixed") else (1024, 1024)
+    inputs = sess.get_inputs()
+    n = inputs[1].shape[2] if isinstance(inputs[1].shape[2], int) else len(points)
+    if len(points) > n:
+        raise ValueError(f"at most {n} points")
+    coords = np.zeros((1, 1, n, 2), np.float32)
+    labels = np.full((1, 1, n), -1, np.float32)
+    for i, p in enumerate(points):
+        coords[0, 0, i] = [float(p["x"]) * fw, float(p["y"]) * fh]
+        labels[0, 0, i] = 1 if p.get("on", True) else 0
+    feed = {
+        inputs[0].name: _to_input(im.resize((fw, fh), Image.Resampling.BILINEAR), recipe, inputs[0].type),
+        inputs[1].name: coords,
+        inputs[2].name: labels.astype(np.int64) if inputs[2].type == "tensor(int64)" else labels,
+    }
+    masks, iou = sess.run(None, feed)[:2]
+    masks = np.asarray(masks, np.float32).reshape(-1, masks.shape[-2], masks.shape[-1])[:3]
+    iou = np.asarray(iou, np.float32).reshape(-1)[:3]
+    order = sorted(range(len(masks)), key=lambda i: int((masks[i] > 0).sum()))
+    s = min(1.0, MASK_MAX_SIDE / max(im.width, im.height))
+    w, h = max(1, round(im.width * s)), max(1, round(im.height * s))
+    for k, i in enumerate(order):
+        # scores (0 is the edge), stretched back to the photo's shape; the edge is soft where they are near 0
+        big = np.asarray(Image.fromarray(masks[i], "F").resize((w, h), Image.Resampling.BILINEAR))
+        a = np.clip(big + 0.5, 0.0, 1.0)
+        _save(Image.fromarray(np.rint(a * 255).astype(np.uint8), "L"), f"{out}-{k}.png")
+    return {"best": order.index(int(np.argmax(iou))), "width": w, "height": h}
+
+
+# --- depth -------------------------------------------------------------------------------------------------------------
+DEPTH_MAX_SIDE = 1024
+
+
+def _box(a: np.ndarray, r: int) -> np.ndarray:
+    """The mean over a (2r+1)² square around each pixel (edges: the part inside)."""
+    c = np.pad(a, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    h, w = a.shape
+    y0 = np.clip(np.arange(h) - r, 0, h)
+    y1 = np.clip(np.arange(h) + r + 1, 0, h)
+    x0 = np.clip(np.arange(w) - r, 0, w)
+    x1 = np.clip(np.arange(w) + r + 1, 0, w)
+    s = c[y1][:, x1] - c[y0][:, x1] - c[y1][:, x0] + c[y0][:, x0]
+    return s / ((y1 - y0)[:, None] * (x1 - x0)[None, :])
+
+
+def guided(guide: np.ndarray, src: np.ndarray, r: int, eps: float) -> np.ndarray:
+    """He et al.'s guided filter: `src` smoothed, its edges moved onto the guide's (both 2-D, 0–1)."""
+    mg, ms = _box(guide, r), _box(src, r)
+    var = _box(guide * guide, r) - mg * mg
+    cov = _box(guide * src, r) - mg * ms
+    a = cov / (var + eps)
+    b = ms - a * mg
+    return _box(a, r) * guide + _box(b, r)
+
+
+def depth(photo: str, model: str, recipe: dict, out: str) -> dict:
+    """Write how near each place in the photo is (white near, black far) as an 8-bit grey PNG, at most
+    DEPTH_MAX_SIDE. The model gives relative nearness; it is spread between its 1st and 99th percentiles, then
+    enlarged with the photo as a guide so its edges follow the photo's. Nearness is shown as its square root."""
+    sess = _session(model)
+    im = _load(photo)
+    (_, _), (rw, rh) = _fit(im.width, im.height, recipe)
+    y = _run(sess, im.resize((rw, rh), Image.Resampling.BICUBIC), recipe)[..., 0]
+    lo, hi = np.percentile(y, 1), np.percentile(y, 99)
+    # nearness falls off like 1 / distance, crowding everything far away near black: the square root spreads it out
+    near = np.sqrt(np.clip((y - lo) / max(hi - lo, 1e-6), 0.0, 1.0)).astype(np.float32)
+    s = min(1.0, DEPTH_MAX_SIDE / max(im.width, im.height))
+    w, h = max(1, round(im.width * s)), max(1, round(im.height * s))
+    big = np.asarray(Image.fromarray(near, "F").resize((w, h), Image.Resampling.BILINEAR), np.float32)
+    grey = np.asarray(im.convert("L").resize((w, h), Image.Resampling.BILINEAR), np.float32) / 255.0
+    r = max(2, round(max(w, h) / 128))
+    sharp = np.clip(guided(grey, big, r, 1e-3), 0.0, 1.0)
+    _save(Image.fromarray(np.rint(sharp * 255).astype(np.uint8), "L"), out)
+    return {"width": w, "height": h}
+
+
+# --- fix shake ---------------------------------------------------------------------------------------------------------
+DEBLUR_TILE = 512
+DEBLUR_MARGIN = 32
+DEBLUR_OUT_MAX = 4096
+# NAFNet averages over a fixed 384 px window inside (its training size × 1.5): smaller pictures make it fail
+DEBLUR_MIN = 448
+
+
+def deblur(photo: str, model: str, recipe: dict, out: str, tile: int = DEBLUR_TILE) -> dict:
+    """Write the photo with camera shake fixed. The model runs, a tile at a time, on a copy at most `maxSide`; what it
+    changed there (sharp − small) is enlarged and added to the photo, so the photo keeps its own fine detail."""
+    sess = _session(model)
+    im = _load(photo)
+    s = min(1.0, DEBLUR_OUT_MAX / max(im.width, im.height))
+    if s < 1:
+        im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.Resampling.LANCZOS)
+    (sw, sh), (_, _) = _fit(im.width, im.height, {**recipe, "multiple": 1, "fixed": None})
+    small = im.resize((sw, sh), Image.Resampling.LANCZOS) if (sw, sh) != im.size else im
+    m = int(recipe.get("multiple") or 1)
+    src = np.asarray(small)
+    fixed = np.zeros((sh, sw, 3), np.float32)
+    inp = sess.get_inputs()[0]
+    for ty in range(0, sh, tile):
+        for tx in range(0, sw, tile):
+            l, t = max(0, tx - DEBLUR_MARGIN), max(0, ty - DEBLUR_MARGIN)
+            r, b = min(sw, tx + tile + DEBLUR_MARGIN), min(sh, ty + tile + DEBLUR_MARGIN)
+            # at least DEBLUR_MIN each way: more of the photo around the tile, or (a small photo) mirrored
+            if r - l < DEBLUR_MIN:
+                l = max(0, r - DEBLUR_MIN)
+                r = min(sw, l + DEBLUR_MIN)
+            if b - t < DEBLUR_MIN:
+                t = max(0, b - DEBLUR_MIN)
+                b = min(sh, t + DEBLUR_MIN)
+            part = src[t:b, l:r]
+            # and sides a multiple of m
+            ph = max(DEBLUR_MIN - part.shape[0], 0) + (-max(DEBLUR_MIN, part.shape[0])) % m
+            pw = max(DEBLUR_MIN - part.shape[1], 0) + (-max(DEBLUR_MIN, part.shape[1])) % m
+            if ph or pw:
+                part = np.pad(part, ((0, ph), (0, pw), (0, 0)), mode="symmetric")
+            y = np.asarray(sess.run(None, {inp.name: _to_input(Image.fromarray(part), recipe, inp.type)})[0], np.float32)
+            got = np.asarray(_from_output(y, recipe), np.float32)
+            cw, ch = min(tile, sw - tx), min(tile, sh - ty)
+            fixed[ty : ty + ch, tx : tx + cw] = got[ty - t : ty - t + ch, tx - l : tx - l + cw]
+    if (sw, sh) == im.size:
+        result = fixed
+    else:
+        diff = fixed - src.astype(np.float32)
+        up = np.stack(
+            [np.asarray(Image.fromarray(diff[..., c], "F").resize(im.size, Image.Resampling.BICUBIC)) for c in range(3)], -1
+        )
+        result = np.asarray(im, np.float32) + up
+    _save(Image.fromarray(np.clip(np.rint(result), 0, 255).astype(np.uint8)), out)
+    return {"width": im.width, "height": im.height}

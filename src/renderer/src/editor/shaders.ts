@@ -8,7 +8,7 @@ void main() {
 }`
 
 /**
- * Order: geometry → noise and sharpness → clarity → sRGB→linear → white balance → exposure → sRGB → shadows/highlights → contrast →
+ * Order: geometry → noise and sharpness → clarity → sRGB→linear → haze → white balance → exposure → sRGB → shadows/highlights → contrast →
  * whites/blacks → vibrance → saturation → vignette → clamp. Adjustment uniforms are normalised to [-1, 1] (exposure in EV).
  */
 export const FRAGMENT = `#version 300 es
@@ -36,6 +36,9 @@ uniform sampler2D u_curves; // 256×1: the curves, master then per channel
 uniform vec3 u_hsl[8];  // hue, saturation, brightness shifts per hue (−1…1): red, orange, yellow, green, aqua, blue, purple, magenta
 uniform vec2 u_grain;   // amount 0–1, cell size in source UV (x)
 uniform vec2 u_srcPx;   // the photo's size in pixels
+uniform sampler2D u_depth; // how near each place is (red: 1 near, 0 far), on the original photo
+uniform float u_haze;   // −1 clears haze, +1 adds fog; 0 off (or no depth yet)
+uniform vec3 u_air;     // the colour of the air far away (linear)
 in vec2 v_uv;
 out vec4 outColor;
 
@@ -138,6 +141,16 @@ void main() {
     return;
   }
   vec3 c = toLinear(detail(uv));
+  if (u_haze != 0.0) {
+    // light through air: what is far away keeps exp(−k·distance) of its own light, the rest is the air's
+    float far = 1.0 - texture(u_depth, uv).r;
+    if (u_haze > 0.0) c = mix(c, u_air, 1.0 - exp(-2.0 * u_haze * far * far));
+    else {
+      // at most 1 / 0.6 of the difference from the air: further makes skies black-blue and shadows crushed
+      float t = 1.0 + 0.4 * u_haze * far * far;
+      c = max((c - u_air) / t + u_air, 0.0);
+    }
+  }
   c *= vec3(1.0 + 0.25 * u_temp, 1.0 - 0.15 * u_tint, 1.0 - 0.25 * u_temp);
   vec2 brush = texture(u_mask, uv).rg;
   c *= exp2(u_exposure + 1.6 * (brush.r - brush.g));

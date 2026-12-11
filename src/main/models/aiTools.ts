@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from 'fs'
 import { readFile, readdir, rm, stat, writeFile } from 'fs/promises'
 import { basename, dirname, join } from 'path'
 import { tmpdir } from 'os'
-import type { Stroke } from '@shared/edits'
+import { MAX_TAPS, pointsSpec, type Stroke, type TapPoint } from '@shared/edits'
 import { MODEL_ID, partsOf, recipeSupported, type ModelEntry, type ModelUse } from '@shared/models'
 import type { CatalogSource } from './catalog'
 import type { ModelStore } from './store'
@@ -27,6 +27,21 @@ async function removeOwnTemp(path: string): Promise<void> {
   if (dirname(path) === tmpdir() && TEMP.test(basename(path))) await rm(path, { force: true })
 }
 const HASH = /^[0-9a-f]{16}$/
+
+export { pointsSpec }
+
+/** The clicks a spec names, or null if it is not one. */
+export function parsePoints(spec: string): TapPoint[] | null {
+  const parts = spec.split('_')
+  if (!spec || parts.length > MAX_TAPS) return null
+  const out: TapPoint[] = []
+  for (const p of parts) {
+    const m = /^(0(?:\.\d{1,5})?|1(?:\.0{1,5})?)~(0(?:\.\d{1,5})?|1(?:\.0{1,5})?)~([01])$/.exec(p)
+    if (!m) return null
+    out.push({ x: Number(m[1]), y: Number(m[2]), on: m[3] === '1' })
+  }
+  return out
+}
 
 /** What names an erasure: its strokes. */
 export const strokesHash = (strokes: Stroke[]): string =>
@@ -146,6 +161,77 @@ export class AiService {
     })
   }
 
+  /**
+   * Tap to select: the three candidate masks for these clicks (smallest first) and which one the model thinks best;
+   * made once per photo, model and clicks.
+   */
+  async select(
+    target: string,
+    modelId: string,
+    points: TapPoint[]
+  ): Promise<{ files: string[]; best: number } | { missing: AiMissing }> {
+    if (!STYLE_TARGET.test(target)) return { missing: 'photo' }
+    if (!MODEL_ID.test(modelId) || !points.length || points.length > MAX_TAPS)
+      return { missing: 'part' }
+    const m = this.model('select', modelId)
+    if (!m) return { missing: 'model' }
+    const b = await this.base(target, m.entry)
+    if (!b) return { missing: 'photo' }
+    const dir = join(this.opts.cache, 'select')
+    const hash = createHash('sha256').update(pointsSpec(points)).digest('hex').slice(0, 16)
+    const stem = join(dir, `${b.name}-${hash}`)
+    const files = [0, 1, 2].map((k) => `${stem}-${k}.png`)
+    const read = async (): Promise<{ files: string[]; best: number }> => {
+      const best = Number(JSON.parse(await readFile(`${stem}.json`, 'utf8')).best)
+      return { files, best: [0, 1, 2].includes(best) ? best : 0 }
+    }
+    if (files.every((f) => existsSync(f)) && existsSync(`${stem}.json`)) return read()
+    return this.once(stem, async () => {
+      mkdirSync(dir, { recursive: true })
+      const r = (await this.opts.engine.call('select', {
+        photo: b.photo,
+        model: m.file,
+        recipe: m.entry.recipe,
+        points,
+        out: stem
+      })) as { best: number }
+      await writeFile(`${stem}.json`, JSON.stringify({ best: r.best }))
+      return read()
+    })
+  }
+
+  /** How near each place in the photo is (white near), from the depth model; made once per photo. */
+  depth(target: string): Promise<AiResult> {
+    return this.whole(target, 'depth', 'depth')
+  }
+
+  /** The photo with camera shake fixed by the deblur model; made once per photo (a minute or so). */
+  deblurred(target: string): Promise<AiResult> {
+    return this.whole(target, 'deblur', 'deblurred')
+  }
+
+  /** A picture made from the whole photo by the first downloaded model of this kind, kept in `cache/<dir>`. */
+  private async whole(target: string, use: 'depth' | 'deblur', dirName: string): Promise<AiResult> {
+    if (!STYLE_TARGET.test(target)) return { missing: 'photo' }
+    const m = this.model(use)
+    if (!m) return { missing: 'model' }
+    const b = await this.base(target, m.entry)
+    if (!b) return { missing: 'photo' }
+    const dir = join(this.opts.cache, dirName)
+    const file = join(dir, `${b.name}.png`)
+    if (existsSync(file)) return { file }
+    return this.once(file, async () => {
+      mkdirSync(dir, { recursive: true })
+      await this.opts.engine.call(use, {
+        photo: b.photo,
+        model: m.file,
+        recipe: m.entry.recipe,
+        out: file
+      })
+      return { file }
+    })
+  }
+
   /** The patch for an erasure: made from its strokes when needed (or, with only its hash, when already made). */
   async erasure(target: string, strokes: Stroke[] | string): Promise<ErasureResult> {
     if (!STYLE_TARGET.test(target)) return { missing: 'photo' }
@@ -201,23 +287,27 @@ export class AiService {
   }
 }
 
-const ROUTE = /^picx:\/\/(mask|colorized|erase)\/([^/?#]+)(?:\/([^/?#]+))?(?:\/([^/?#]+))?$/
+const ROUTE =
+  /^picx:\/\/(mask|colorized|erase|select|depth|deblurred)\/([^/?#]+)(?:\/([^/?#]+))?(?:\/([^/?#]+))?(?:\/([^/?#]+))?$/
 
 /**
  * `picx://mask/<target>/<model>/<part+part>`, `picx://colorized/<target>`, `picx://erase/<target>/<hash>` (its box in
- * `x-picx-box`): the PNG; 404 with `x-picx-missing` when it can't be made; null for other URLs.
+ * `x-picx-box`), `picx://select/<target>/<model>/<points>/<0|1|2|auto>` (which candidate in `x-picx-pick`),
+ * `picx://depth/<target>`, `picx://deblurred/<target>`: the PNG; 404 with `x-picx-missing` when it can't be made; null
+ * for other URLs.
  */
 export async function aiResponse(url: string, ai: AiService): Promise<Response | null> {
-  if (!/^picx:\/\/(mask|colorized|erase)\//.test(url)) return null
+  if (!/^picx:\/\/(mask|colorized|erase|select|depth|deblurred)\//.test(url)) return null
   const cors = {
     'access-control-allow-origin': '*',
-    'access-control-expose-headers': 'x-picx-missing, x-picx-box'
+    'access-control-expose-headers': 'x-picx-missing, x-picx-box, x-picx-pick'
   }
   const missing = (what: string): Response =>
     new Response('Not found', { status: 404, headers: { 'x-picx-missing': what, ...cors } })
   const m = ROUTE.exec(url)
   if (!m) return missing('photo')
-  const [, kind, target, a, b] = m
+  const [, kind, target, a, b, c] = m
+  if (kind !== 'select' && c) return missing('photo')
   try {
     let file: string
     const headers: Record<string, string> = {
@@ -230,9 +320,21 @@ export async function aiResponse(url: string, ai: AiService): Promise<Response |
       const r = await ai.mask(target, a, b.split('+'))
       if ('missing' in r) return missing(r.missing)
       file = r.file
-    } else if (kind === 'colorized') {
+    } else if (kind === 'select') {
+      const points = b ? parsePoints(b) : null
+      if (!a || !points || !c || !/^(0|1|2|auto)$/.test(c)) return missing('part')
+      const r = await ai.select(target, a, points)
+      if ('missing' in r) return missing(r.missing)
+      const pick = c === 'auto' ? r.best : Number(c)
+      file = r.files[pick]
+      headers['x-picx-pick'] = String(pick)
+    } else if (kind === 'colorized' || kind === 'depth' || kind === 'deblurred') {
       if (a) return missing('photo')
-      const r = await ai.colorized(target)
+      const r = await (kind === 'colorized'
+        ? ai.colorized(target)
+        : kind === 'depth'
+          ? ai.depth(target)
+          : ai.deblurred(target))
       if ('missing' in r) return missing(r.missing)
       file = r.file
     } else {

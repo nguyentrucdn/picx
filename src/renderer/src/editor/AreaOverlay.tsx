@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  MAX_TAPS,
   outputToSource,
   sourceToOutput,
   type Area,
@@ -12,7 +13,8 @@ type Handle = 'start' | 'end' | 'centre' | 'width' | 'height'
 
 /**
  * Over the photo while an area is selected: handles for a gradient (its start and end) or a radial area (centre and
- * edges), and the brush when it is on. Positions are kept on the original photo, like retouching.
+ * edges), the clicks of Tap to select, and the brush when it is on. Positions are kept on the original photo, like
+ * retouching.
  */
 export function AreaOverlay(props: {
   area: Area
@@ -72,7 +74,22 @@ export function AreaOverlay(props: {
   }
 
   const brushing = !!props.brush.mode
+  const tapping = !brushing && !!a.ai?.points
   const handles: React.JSX.Element[] = []
+  if (a.ai?.points)
+    a.ai.points.forEach((q, i) => {
+      const [x, y] = toScreen(q.x, q.y)
+      handles.push(
+        <circle
+          key={`t${i}`}
+          className={`tap-point ${q.on ? '' : 'off'}`}
+          data-testid="tap-point"
+          cx={x}
+          cy={y}
+          r={6}
+        />
+      )
+    })
   let outline = ''
   if (a.kind === 'gradient' && a.gradient && !brushing) {
     const g = a.gradient
@@ -147,11 +164,20 @@ export function AreaOverlay(props: {
   }
   return (
     <svg
-      className={`area-overlay ${brushing ? 'brushing' : ''}`}
+      className={`area-overlay ${brushing ? 'brushing' : ''} ${tapping ? 'tapping' : ''}`}
       width={W}
       height={H}
       data-testid="area-overlay"
       onPointerDown={(e) => {
+        if (tapping && a.ai?.points && a.ai.points.length < MAX_TAPS) {
+          const [x, y] = fromEvent(e)
+          if (x < 0 || y < 0 || x > 1 || y > 1) return
+          props.onChange({
+            ...a,
+            ai: { ...a.ai, points: [...a.ai.points, { x, y, on: !e.altKey }], pick: null }
+          })
+          return
+        }
         if (!brushing) return
         e.currentTarget.setPointerCapture(e.pointerId)
         setStroke([fromEvent(e)])

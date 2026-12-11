@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12",
+  "updated": "2026-12-13",
   "models": [
     {
       "id": "anime-hayao",
@@ -732,6 +732,74 @@
       ]
     },
     {
+      "id": "parts-rmbg",
+      "group": "Finding parts",
+      "name": "Subject and background (RMBG)",
+      "use": "mask",
+      "url": "https://huggingface.co/briaai/RMBG-1.4/resolve/da1d078376e6691105a5530a374a010627fc60b5/onnx/model_fp16.onnx",
+      "bytes": 88217533,
+      "sha256": "9fdfdb41866d872e0acf4a010c35c1a8547bf0eebe0d1544406bbf1c824cb59d",
+      "licence": "Non-commercial (BRIA)",
+      "licenceUrl": "https://bria.ai/bria-huggingface-model-license-agreement/",
+      "sourceUrl": "https://huggingface.co/briaai/RMBG-1.4",
+      "sample": "parts-rmbg.jpg",
+      "note": "BRIA RMBG-1.4: another cut-out model, often better on things that aren’t people. About 2 seconds a photo.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "norm": "center",
+        "multiple": 32,
+        "fixed": [
+          1024,
+          1024
+        ],
+        "maxSide": 1024,
+        "output": "alpha"
+      },
+      "parts": [
+        {
+          "id": "subject",
+          "name": "Subject",
+          "classes": [
+            1
+          ]
+        },
+        {
+          "id": "background",
+          "name": "Background",
+          "classes": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "select-efficientsam",
+      "group": "Finding parts",
+      "name": "Tap to select",
+      "use": "select",
+      "url": "https://huggingface.co/opencv/image_segmentation_efficientsam/resolve/1e791988b34b2098736003057da0f3e6bc826259/image_segmentation_efficientsam_ti_2025april.onnx",
+      "bytes": 48312857,
+      "sha256": "4eb496e0a7259d435b49b66faf1754aa45a5c382a34558ddda9a8c6fe5915d77",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://github.com/yformer/EfficientSAM/blob/main/LICENSE",
+      "sourceUrl": "https://huggingface.co/opencv/image_segmentation_efficientsam",
+      "sample": "select-efficientsam.jpg",
+      "note": "EfficientSAM-Ti. Click anything to select it; about a second a click.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "multiple": 1,
+        "fixed": [
+          1024,
+          1024
+        ],
+        "maxSide": 1024
+      }
+    },
+    {
       "id": "erase-lama",
       "group": "Tools",
       "name": "Erase",
@@ -804,6 +872,51 @@
         "fixed": null,
         "maxSide": 4096,
         "scale": 4
+      }
+    },
+    {
+      "id": "depth-anything-v2-small",
+      "group": "Tools",
+      "name": "Depth: lens blur, haze, near and far",
+      "use": "depth",
+      "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_fp16.onnx",
+      "bytes": 49642442,
+      "sha256": "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small/blob/main/LICENSE",
+      "sourceUrl": "https://huggingface.co/onnx-community/depth-anything-v2-small",
+      "sample": "depth-anything-v2-small.jpg",
+      "note": "Depth Anything V2 small: how far away everything is. About a second a photo.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "norm": "imagenet",
+        "multiple": 14,
+        "fixed": null,
+        "maxSide": 700
+      }
+    },
+    {
+      "id": "deblur-nafnet",
+      "group": "Tools",
+      "name": "Fix shake",
+      "use": "deblur",
+      "url": "https://huggingface.co/opencv/deblurring_nafnet/resolve/f1f255116cdb628a311d2b5749871189a4639d84/deblurring_nafnet_2025may.onnx",
+      "bytes": 91736251,
+      "sha256": "07263f416febecce10193dd648e950b22e397cf521eedab1a114ef77b2bc9587",
+      "licence": "MIT",
+      "licenceUrl": "https://github.com/megvii-research/NAFNet/blob/main/LICENSE",
+      "sourceUrl": "https://huggingface.co/opencv/deblurring_nafnet",
+      "sample": "deblur-nafnet.jpg",
+      "note": "NAFNet, trained on shaky photos. About a minute a photo.",
+      "recipe": {
+        "layout": "nchw",
+        "range": "0..1",
+        "channels": "rgb",
+        "multiple": 16,
+        "fixed": null,
+        "maxSide": 1280
       }
     }
   ]

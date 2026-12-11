@@ -1,9 +1,16 @@
-import { borderInset, curveLut, geometryMatrix, HUES, type EditParams } from '@shared/edits'
+import {
+  borderInset,
+  curveLut,
+  geometryMatrix,
+  HUES,
+  photoSize,
+  type EditParams
+} from '@shared/edits'
 import { brushMask } from './marks'
 import { retouched } from './retouch'
 import { FRAGMENT, VERTEX } from './shaders'
 import { EFFECTS, STYLE_FRAGMENT } from './styleShader'
-import { AREA_FRAGMENT, BLUR_FRAGMENT } from './areaShader'
+import { AREA_FRAGMENT, BLUR_FRAGMENT, LENS_FRAGMENT, LENS_MIX_FRAGMENT } from './areaShader'
 import { areaMask } from './marks'
 
 type Canvas = HTMLCanvasElement | OffscreenCanvas
@@ -31,7 +38,10 @@ const UNIFORMS = [
   'u_curves',
   'u_hsl',
   'u_grain',
-  'u_srcPx'
+  'u_srcPx',
+  'u_depth',
+  'u_haze',
+  'u_air'
 ] as const
 
 /** Detail effects work on a photo as if its long side were this, so previews and exports look alike. */
@@ -67,9 +77,22 @@ const AREA_UNIFORMS = [
   'u_blurred',
   'u_hasBlur',
   'u_replaceMode',
-  'u_replace'
+  'u_replace',
+  'u_replaceImg',
+  'u_cover',
+  'u_depth',
+  'u_hasDepth',
+  'u_band'
 ] as const
-const KINDS = { gradient: 0, radial: 1, brush: 2, ai: 3 } as const
+const KINDS = { gradient: 0, radial: 1, brush: 2, ai: 3, depth: 4 } as const
+const LENS_UNIFORMS = ['u_src', 'u_depth', 'u_geom', 'u_px', 'u_lens'] as const
+const MIX_UNIFORMS = ['u_sharp', 'u_blurred', 'u_depth', 'u_geom', 'u_lens', 'u_scale'] as const
+/** Lens blur at 100: its largest radius, as a fraction of the photo's long side. */
+const LENS_MAX = 0.02
+/** Distances this close to the focus stay sharp. */
+const LENS_SHARP = 0.04
+/** The first lens pass is made small enough that its largest radius is about this many pixels. */
+const LENS_RADIUS = 14
 
 /** One WebGL2 pipeline for both the live preview and the full-resolution export. */
 export class EditRenderer {
@@ -100,6 +123,20 @@ export class EditRenderer {
     string,
     { image: TexImageSource; box: { x: number; y: number; w: number; h: number } }
   >()
+  /** How near each place is (white near), from the depth model; its texture; the air colour far away. */
+  private depth: {
+    image: TexImageSource
+    tex: WebGLTexture | null
+    air: [number, number, number] | null
+  } | null = null
+  /** The photo with camera shake fixed, and which one it is (for the retouch key). */
+  private deblurred: { image: TexImageSource; version: number } | null = null
+  /** Other photos shown in areas (Replace › Photo), by media id. */
+  private replacePhotos = new Map<number, { image: TexImageSource; tex: WebGLTexture | null }>()
+  private lensProgram!: WebGLProgram
+  private mixProgram!: WebGLProgram
+  private lensLoc = {} as Record<(typeof LENS_UNIFORMS)[number], WebGLUniformLocation | null>
+  private mixLoc = {} as Record<(typeof MIX_UNIFORMS)[number], WebGLUniformLocation | null>
   /** AI areas' masks, by area id: the picture and its texture. */
   private aiMasks = new Map<string, { img: TexImageSource; tex: WebGLTexture | null }>()
   private curvesKey = ''
@@ -180,6 +217,12 @@ export class EditRenderer {
     this.blurProgram = link(BLUR_FRAGMENT)
     this.blurLoc.u_src = gl.getUniformLocation(this.blurProgram, 'u_src')
     this.blurLoc.u_step = gl.getUniformLocation(this.blurProgram, 'u_step')
+    this.lensProgram = link(LENS_FRAGMENT)
+    for (const u of LENS_UNIFORMS) this.lensLoc[u] = gl.getUniformLocation(this.lensProgram, u)
+    this.mixProgram = link(LENS_MIX_FRAGMENT)
+    for (const u of MIX_UNIFORMS) this.mixLoc[u] = gl.getUniformLocation(this.mixProgram, u)
+    if (this.depth) this.depth.tex = null
+    for (const r of this.replacePhotos.values()) r.tex = null
     this.ping = []
     this.areaMasks.clear()
     for (const m of this.aiMasks.values()) m.tex = null // made again from their pictures
@@ -265,13 +308,15 @@ export class EditRenderer {
     // erasures first (their patches, in order), then spots and red eyes
     const erased = p.erasures.filter((e) => this.patches.has(e.id))
     const colour = p.colorize > 0 && this.colorized ? this.colorized : null
+    const sharp = p.deblur > 0 && this.deblurred ? this.deblurred : null
     const retouch =
-      p.spots.length || p.eyes.length || erased.length || colour
+      p.spots.length || p.eyes.length || erased.length || colour || sharp
         ? JSON.stringify([
             p.spots,
             p.eyes,
             erased.map((e) => e.id),
-            colour ? [colour.version, p.colorize] : 0
+            colour ? [colour.version, p.colorize] : 0,
+            sharp ? [sharp.version, p.deblur] : 0
           ])
         : NONE
     if (retouch !== this.retouchKey && this.source) {
@@ -279,10 +324,16 @@ export class EditRenderer {
       gl.activeTexture(gl.TEXTURE0)
       if (this.texture) gl.deleteTexture(this.texture)
       let base: TexImageSource = this.source
-      if (erased.length || colour) {
+      if (erased.length || colour || sharp) {
         const c = new OffscreenCanvas(this.srcW, this.srcH)
         const g = c.getContext('2d')!
         g.drawImage(this.source as CanvasImageSource, 0, 0, this.srcW, this.srcH)
+        if (sharp) {
+          // camera shake fixed, as strongly as asked; under everything else
+          g.globalAlpha = p.deblur / 100
+          g.drawImage(sharp.image as CanvasImageSource, 0, 0, this.srcW, this.srcH)
+          g.globalAlpha = 1
+        }
         for (const e of erased) {
           const { image, box } = this.patches.get(e.id)!
           g.drawImage(
@@ -407,12 +458,14 @@ export class EditRenderer {
           !!a.replace ||
           Object.values(a.adjust).some((v) => v))
     )
-    if (!areas.length) {
+    const lens = p.lensBlur.amount > 0 && this.depthTex() ? p.lensBlur : null
+    if (!areas.length && !lens) {
       gl.viewport(b, b, pw, ph)
       this.drawMain(p)
       return
     }
     // with areas: the photo into one picture, then each area from one picture to the other, the last to the canvas
+    // (or, with lens blur, to a picture the lens passes take to the canvas)
     const [A, B] = [this.target(0, pw, ph), this.target(1, pw, ph)]
     gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo)
     gl.viewport(0, 0, pw, ph)
@@ -420,7 +473,7 @@ export class EditRenderer {
     let from = A
     let to = B
     for (let i = 0; i < areas.length; i++) {
-      const last = i === areas.length - 1
+      const last = i === areas.length - 1 && !lens
       const a = areas[i]
       // blur: up to 3 % of the photo's long side, as a lens would
       const blurred = a.blur
@@ -431,6 +484,61 @@ export class EditRenderer {
       this.drawArea(p, a, from.tex, a.id === opts.showArea, blurred)
       ;[from, to] = [to, from]
     }
+    if (lens) this.drawLens(p, lens, from, b, pw, ph)
+  }
+
+  /** Lens blur, from this picture (pw × ph) to the canvas at (b, b): gathered small, then mixed in by how blurred. */
+  private drawLens(
+    p: EditParams,
+    lens: EditParams['lensBlur'],
+    from: { tex: WebGLTexture },
+    b: number,
+    pw: number,
+    ph: number
+  ): void {
+    const gl = this.gl
+    const radius = (lens.amount / 100) * LENS_MAX * Math.max(pw, ph)
+    const k = Math.max(1, radius / LENS_RADIUS)
+    const [bw, bh] = [Math.max(1, Math.round(pw / k)), Math.max(1, Math.round(ph / k))]
+    const small = this.target(4, bw, bh, true)
+    const geom = geometryMatrix(this.srcW, this.srcH, p)
+    const depth = this.depthTex()!
+    // read the full picture smoothly while gathering
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, from.tex)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.useProgram(this.lensProgram)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, small.fbo)
+    gl.viewport(0, 0, bw, bh)
+    gl.uniform1i(this.lensLoc.u_src, 0)
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D, depth)
+    gl.uniform1i(this.lensLoc.u_depth, 6)
+    gl.uniformMatrix3fv(this.lensLoc.u_geom, false, geom)
+    gl.uniform2f(this.lensLoc.u_px, 1 / bw, 1 / bh)
+    gl.uniform3f(this.lensLoc.u_lens, lens.focus, radius / k, LENS_SHARP)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.useProgram(this.mixProgram)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(b, b, pw, ph)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, from.tex)
+    gl.uniform1i(this.mixLoc.u_sharp, 0)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, small.tex)
+    gl.uniform1i(this.mixLoc.u_blurred, 1)
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D, depth)
+    gl.uniform1i(this.mixLoc.u_depth, 6)
+    gl.uniformMatrix3fv(this.mixLoc.u_geom, false, geom)
+    gl.uniform3f(this.mixLoc.u_lens, lens.focus, radius / k, LENS_SHARP)
+    gl.uniform1f(this.mixLoc.u_scale, k)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, from.tex)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
   }
 
   /**
@@ -538,8 +646,27 @@ export class EditRenderer {
     gl.bindTexture(gl.TEXTURE_2D, blurred ?? prev)
     gl.uniform1i(L.u_blurred, 4)
     gl.uniform1i(L.u_hasBlur, blurred ? 1 : 0)
-    const rc = a.replace?.color
-    gl.uniform1i(L.u_replaceMode, !rc ? 0 : rc === 'transparent' ? 2 : 1)
+    const rc = a.replace && 'color' in a.replace ? a.replace.color : null
+    const photo = a.replace && 'photo' in a.replace ? this.replacePhoto(a.replace.photo) : null
+    gl.uniform1i(L.u_replaceMode, photo ? 3 : !rc ? 0 : rc === 'transparent' ? 2 : 1)
+    gl.activeTexture(gl.TEXTURE7)
+    gl.bindTexture(gl.TEXTURE_2D, photo?.tex ?? prev)
+    gl.uniform1i(L.u_replaceImg, 7)
+    if (photo) {
+      // cover the finished picture, centred across and from the top down (skies are at the top)
+      const [ow, oh] = [this.canvasAspect(p), 1]
+      const ia = photo.w / photo.h
+      const sx = ia > ow ? ow / ia : 1
+      const sy = ia > ow ? 1 : ia / ow
+      gl.uniform4f(L.u_cover, sx, sy * oh, (1 - sx) / 2, 0)
+    } else gl.uniform4f(L.u_cover, 1, 1, 0, 0)
+    const depth = this.depthTex()
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D, depth ?? prev)
+    gl.uniform1i(L.u_depth, 6)
+    gl.uniform1i(L.u_hasDepth, depth ? 1 : 0)
+    const d = a.depth ?? { from: 0, to: 1, feather: 0.1 }
+    gl.uniform3f(L.u_band, d.from, d.to, d.feather)
     gl.uniform3f(
       L.u_replace,
       rc && rc !== 'transparent' ? parseInt(rc.slice(1, 3), 16) / 255 : 0,
@@ -555,6 +682,107 @@ export class EditRenderer {
       c ? c.strength / 100 : 0
     )
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  /** How near each place in the photo is (white near), from the depth model; null while there is none. */
+  setDepth(image: TexImageSource | null): void {
+    if (this.depth?.tex) this.gl.deleteTexture(this.depth.tex)
+    this.depth = image ? { image, tex: null, air: null } : null
+  }
+
+  /** The photo with camera shake fixed by the deblur model; null while there is none. */
+  setDeblurred(image: TexImageSource | null): void {
+    this.deblurred = image ? { image, version: ++this.colorizedVersion } : null
+    this.retouchKey = NONE + 'changed'
+  }
+
+  /** A library photo shown in areas that replace with it; null when it is no longer needed. */
+  setReplacePhoto(media: number, image: TexImageSource | null): void {
+    const had = this.replacePhotos.get(media)
+    if (had?.image === image) return
+    if (had?.tex) this.gl.deleteTexture(had.tex)
+    if (image) this.replacePhotos.set(media, { image, tex: null })
+    else this.replacePhotos.delete(media)
+  }
+
+  private replacePhoto(media: number): { tex: WebGLTexture; w: number; h: number } | null {
+    const r = this.replacePhotos.get(media)
+    if (!r) return null
+    if (!r.tex) {
+      this.gl.activeTexture(this.gl.TEXTURE7)
+      r.tex = this.makeTexture(r.image)
+    }
+    const { width, height } = r.image as { width: number; height: number }
+    return { tex: r.tex, w: width, h: height }
+  }
+
+  /** The finished photo's width over its height (without a border). */
+  private canvasAspect(p: EditParams): number {
+    const o = photoSize(this.srcW, this.srcH, p)
+    return o.w / o.h
+  }
+
+  private depthTex(): WebGLTexture | null {
+    if (!this.depth) return null
+    if (!this.depth.tex) {
+      this.gl.activeTexture(this.gl.TEXTURE6)
+      this.depth.tex = this.makeTexture(this.depth.image)
+    }
+    return this.depth.tex
+  }
+
+  /**
+   * The colour of the air far away, linear: the average of the brightest tenth of the farthest places (where haze is
+   * thickest), from small copies of the photo and its depth.
+   */
+  private airColor(): [number, number, number] {
+    if (!this.depth || !this.source) return [0.8, 0.85, 0.9]
+    if (this.depth.air) return this.depth.air
+    const S = 64
+    const read = (img: TexImageSource): Uint8ClampedArray => {
+      const c = new OffscreenCanvas(S, S)
+      const g = c.getContext('2d', { willReadFrequently: true })!
+      g.drawImage(img as CanvasImageSource, 0, 0, S, S)
+      return g.getImageData(0, 0, S, S).data
+    }
+    const px = read(this.source)
+    const near = read(this.depth.image)
+    const order = Array.from({ length: S * S }, (_, i) => i).sort(
+      (a, b) => near[a * 4] - near[b * 4]
+    )
+    const far = order.slice(0, Math.max(1, (S * S) / 10))
+    const lum = (i: number): number =>
+      px[i * 4] * 0.2126 + px[i * 4 + 1] * 0.7152 + px[i * 4 + 2] * 0.0722
+    const bright = far.sort((a, b) => lum(b) - lum(a)).slice(0, Math.max(1, far.length / 10))
+    const lin = (v: number): number => {
+      const c = v / 255
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    }
+    const air = [0, 1, 2].map(
+      (k) => bright.reduce((s, i) => s + lin(px[i * 4 + k]), 0) / bright.length
+    ) as [number, number, number]
+    this.depth.air = air
+    return air
+  }
+
+  /** How near the photo is at this place on the original photo (0–1, 1 nearest); null without depth. */
+  nearnessAt(x: number, y: number): number | null {
+    if (!this.depth) return null
+    const c = new OffscreenCanvas(1, 1)
+    const g = c.getContext('2d', { willReadFrequently: true })!
+    const { width, height } = this.depth.image as { width: number; height: number }
+    g.drawImage(
+      this.depth.image as CanvasImageSource,
+      Math.min(width - 1, Math.max(0, Math.floor(x * width))),
+      Math.min(height - 1, Math.max(0, Math.floor(y * height))),
+      1,
+      1,
+      0,
+      0,
+      1,
+      1
+    )
+    return g.getImageData(0, 0, 1, 1).data[0] / 255
   }
 
   /** The photo coloured by the colourise model; null while there is none. */
@@ -645,6 +873,17 @@ export class EditRenderer {
     gl.uniform1f(this.loc.u_noise, p.noise / 100)
     gl.uniform1f(this.loc.u_vignette, p.vignette / 100)
     gl.uniform2f(this.loc.u_grain, p.grain.amount / 100, step * (1 + p.grain.size / 25))
+    const depth = p.haze ? this.depthTex() : null
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D, depth ?? this.low)
+    gl.uniform1i(this.loc.u_depth, 6)
+    gl.uniform1f(this.loc.u_haze, depth ? p.haze / 100 : 0)
+    if (depth) {
+      const air = this.airColor()
+      // fog is the air's colour, lightened: thick haze is pale
+      const fog = air.map((v) => v + (1 - v) * 0.45)
+      gl.uniform3fv(this.loc.u_air, p.haze > 0 ? fog : air)
+    } else gl.uniform3f(this.loc.u_air, 0, 0, 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
@@ -708,11 +947,14 @@ export class EditRenderer {
     if (this.mask) this.gl.deleteTexture(this.mask)
     if (this.curvesTex) this.gl.deleteTexture(this.curvesTex)
     for (const t of this.ping) {
+      if (!t) continue // a slot not used (lens blur's is after the area blur's)
       this.gl.deleteTexture(t.tex)
       this.gl.deleteFramebuffer(t.fbo)
     }
     for (const m of this.areaMasks.values()) this.gl.deleteTexture(m.tex)
     for (const m of this.aiMasks.values()) if (m.tex) this.gl.deleteTexture(m.tex)
+    if (this.depth?.tex) this.gl.deleteTexture(this.depth.tex)
+    for (const r of this.replacePhotos.values()) if (r.tex) this.gl.deleteTexture(r.tex)
     if (this.styledTex) this.gl.deleteTexture(this.styledTex)
     if (this.passTex) this.gl.deleteTexture(this.passTex)
     if (this.passFbo) this.gl.deleteFramebuffer(this.passFbo)

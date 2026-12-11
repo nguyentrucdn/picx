@@ -4,7 +4,14 @@ export const KIND_NAME = {
   gradient: 'Gradient',
   radial: 'Radial',
   brush: 'Brush',
-  ai: 'Part'
+  ai: 'Part',
+  depth: 'Depth'
+} as const
+
+/** Where Near and Far areas start (distance 0 nearest … 1 farthest). */
+export const DEPTH_BANDS = {
+  near: { name: 'Near', depth: { from: 0, to: 0.3, feather: 0.1 } },
+  far: { name: 'Far', depth: { from: 0.65, to: 1, feather: 0.1 } }
 } as const
 
 export interface BrushState {
@@ -17,13 +24,21 @@ export interface BrushState {
 export function newArea(
   kind: Area['kind'],
   areas: Area[],
-  ai?: { model: string; parts: string[]; name: string }
+  ai?: { model: string; parts: string[]; name: string; tap?: boolean },
+  band?: keyof typeof DEPTH_BANDS
 ): Area {
   const n = areas.filter((a) => a.kind === kind).length + 1
   return {
     id: `a${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`,
-    name: ai ? ai.name : `${KIND_NAME[kind]} ${n}`,
-    ...(ai ? { ai: { model: ai.model, parts: ai.parts } } : {}),
+    name: ai ? ai.name : band ? DEPTH_BANDS[band].name : `${KIND_NAME[kind]} ${n}`,
+    ...(ai
+      ? {
+          ai: ai.tap
+            ? { model: ai.model, parts: [], points: [], pick: null }
+            : { model: ai.model, parts: ai.parts }
+        }
+      : {}),
+    ...(kind === 'depth' ? { depth: { ...DEPTH_BANDS[band ?? 'far'].depth } } : {}),
     kind,
     hidden: false,
     invert: false,

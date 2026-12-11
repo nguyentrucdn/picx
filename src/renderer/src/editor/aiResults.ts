@@ -1,4 +1,5 @@
-import type { Area, EditParams, Erasure } from '@shared/edits'
+import { pointsSpec, type Area, type EditParams, type Erasure } from '@shared/edits'
+import type { EditRenderer } from './renderer'
 
 /** What an AI tool made for a photo, or why there is nothing. */
 export type AiLoad<T = ImageBitmap> = { image: T } | { missing: string } | { error: string }
@@ -14,21 +15,33 @@ async function load(url: string): Promise<AiLoad<ImageBitmap> & { res?: Response
   }
 }
 
-/** The URL of an AI area's mask on this photo. */
+/** The URL of an AI area's mask on this photo (Tap to select: the candidate it picked, or the model's best guess). */
 export const maskUrl = (target: string, a: Area): string | null =>
-  a.ai ? `picx://mask/${target}/${a.ai.model}/${[...a.ai.parts].sort().join('+')}` : null
+  !a.ai
+    ? null
+    : a.ai.points?.length
+      ? `picx://select/${target}/${a.ai.model}/${pointsSpec(a.ai.points)}/${a.ai.pick ?? 'auto'}`
+      : `picx://mask/${target}/${a.ai.model}/${[...a.ai.parts].sort().join('+')}`
 
 /** What decides an AI area's mask: when it changes, the mask is loaded again. */
 export const maskKey = (a: Area): string =>
-  a.ai ? `${a.ai.model}|${[...a.ai.parts].sort().join('+')}` : ''
+  !a.ai
+    ? ''
+    : a.ai.points?.length
+      ? `${a.ai.model}|${pointsSpec(a.ai.points)}|${a.ai.pick ?? 'auto'}`
+      : `${a.ai.model}|${[...a.ai.parts].sort().join('+')}`
 
-/** An AI area's mask; made by the engine the first time, so it may take seconds. */
-export async function loadMask(target: string, a: Area): Promise<AiLoad> {
+/**
+ * An AI area's mask; made by the engine the first time, so it may take seconds. For Tap to select, also which of the
+ * three candidates it is (0 smallest).
+ */
+export async function loadMask(target: string, a: Area): Promise<AiLoad & { pick?: number }> {
   const url = maskUrl(target, a)
   if (!url) return { missing: 'part' }
   const r = await load(url)
+  const pick = r.res?.headers.get('x-picx-pick')
   delete r.res
-  return r
+  return pick != null ? { ...r, pick: Number(pick) } : r
 }
 
 /** The masks of all visible AI areas of these edits (for export and saved previews), by area id. */
@@ -85,6 +98,90 @@ export async function loadErasures(
     })
   )
   return out
+}
+
+/** How near each place in the photo is (white near), from the depth model; made the first time (a second or so). */
+export async function loadDepth(target: string | null): Promise<AiLoad | null> {
+  if (!target) return null
+  const r = await load(`picx://depth/${target}`)
+  delete r.res
+  return r
+}
+
+/** The photo with camera shake fixed; made by the engine the first time (a minute or so). */
+export async function loadDeblurred(target: string | null): Promise<AiLoad | null> {
+  if (!target) return null
+  const r = await load(`picx://deblurred/${target}`)
+  delete r.res
+  return r
+}
+
+/** Edits that need the depth model's picture. */
+export const needsDepth = (p: EditParams): boolean =>
+  p.haze !== 0 || p.lensBlur.amount > 0 || p.areas.some((a) => a.kind === 'depth' && !a.hidden)
+
+/** Library photos shown in areas (Replace › Photo). */
+export const replacePhotosOf = (p: EditParams): number[] => [
+  ...new Set(
+    p.areas.flatMap((a) =>
+      !a.hidden && a.replace && 'photo' in a.replace ? [a.replace.photo] : []
+    )
+  )
+]
+
+/** Long side of a photo shown in an area. */
+export const REPLACE_SIDE = 2048
+
+/** A library photo to show in an area, at most REPLACE_SIDE. */
+export async function loadReplacePhoto(media: number): Promise<AiLoad> {
+  try {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.src = `picx://preview/${media}`
+    await img.decode()
+    const s = Math.min(1, REPLACE_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
+    return {
+      image: await createImageBitmap(img, {
+        resizeWidth: Math.max(1, Math.round(img.naturalWidth * s)),
+        resizeHeight: Math.max(1, Math.round(img.naturalHeight * s)),
+        resizeQuality: 'high',
+        premultiplyAlpha: 'none'
+      })
+    }
+  } catch {
+    return { missing: 'photo' }
+  }
+}
+
+/**
+ * Everything AI tools made that these edits use (masks, erase patches, colourised and shake-fixed photos, depth,
+ * photos shown in areas), given to the renderer, for exports and saved previews. Returns what frees them.
+ */
+export async function prepareAi(
+  r: EditRenderer,
+  target: string | null,
+  p: EditParams
+): Promise<() => void> {
+  const [masks, erased, colour, depth, sharp, photos] = await Promise.all([
+    loadMasks(target, p),
+    loadErasures(target, p),
+    loadColorized(target, p),
+    needsDepth(p) ? loadDepth(target) : null,
+    p.deblur > 0 ? loadDeblurred(target) : null,
+    Promise.all(replacePhotosOf(p).map(async (m) => [m, await loadReplacePhoto(m)] as const))
+  ])
+  for (const [area, img] of masks) r.setAreaMask(area, img)
+  for (const [e, patch] of erased) r.setErasure(e, patch)
+  if (colour && 'image' in colour) r.setColorized(colour.image)
+  if (depth && 'image' in depth) r.setDepth(depth.image)
+  if (sharp && 'image' in sharp) r.setDeblurred(sharp.image)
+  for (const [m, img] of photos) if ('image' in img) r.setReplacePhoto(m, img.image)
+  return () => {
+    for (const img of masks.values()) img.close()
+    for (const x of erased.values()) x.image.close()
+    for (const x of [colour, depth, sharp]) if (x && 'image' in x) x.image.close()
+    for (const [, img] of photos) if ('image' in img) img.image.close()
+  }
 }
 
 /** The photo coloured by the colourise model; made by the engine the first time (seconds). */

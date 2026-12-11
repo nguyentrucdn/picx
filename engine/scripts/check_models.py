@@ -13,10 +13,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from picx_engine.aitools import colorize, erase, make_mask, upscale  # noqa: E402
+from picx_engine.aitools import colorize, deblur, depth, erase, make_mask, select, upscale  # noqa: E402
 from picx_engine.stylize import stylize  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,6 +58,27 @@ def run(m: dict, model: Path, photo: Path, dest: Path, style_photo: Path) -> Non
         patch = Image.open(dest)
         shown.paste(patch, (round(box["x"] * shown.width), round(box["y"] * shown.height)), patch)
         shown.save(dest)
+    elif use == "select":
+        # a click in the middle: the model's best candidate, in red
+        r_ = select(str(photo), str(model), r, [{"x": 0.5, "y": 0.55, "on": True}], str(dest))
+        mask = Image.open(f"{dest}-{r_['best']}.png").resize(shown.size)
+        red = Image.blend(shown, Image.new("RGB", shown.size, (255, 40, 40)), 0.55)
+        Image.composite(red, shown, mask).save(dest)
+    elif use == "depth":
+        depth(str(photo), str(model), r, str(dest))
+    elif use == "deblur":
+        # the middle of the photo shaken sideways, then fixed: shaken on the left, fixed on the right
+        w, h = shown.size
+        crop = shown.crop((w // 2 - 128, h // 2 - 128, w // 2 + 128, h // 2 + 128))
+        a = np.asarray(crop, np.float32)
+        shaken = sum(np.roll(a, dx, axis=1) for dx in range(-5, 6)) / 11
+        blurred = dest.with_suffix(".shaken.png")
+        Image.fromarray(shaken.astype(np.uint8)).save(blurred)
+        deblur(str(blurred), str(model), r, str(dest))
+        pair = Image.new("RGB", (512, 256))
+        pair.paste(Image.open(blurred), (0, 0))
+        pair.paste(Image.open(dest).convert("RGB"), (256, 0))
+        pair.save(dest)
     elif use == "upscale":
         w, h = shown.size
         crop = dest.with_suffix(".crop.png")

@@ -2,7 +2,7 @@ import { outputSize, type EditParams } from '@shared/edits'
 import { withMarks } from './marks'
 import { EditRenderer } from './renderer'
 import { loadStyled, styleTarget } from './styled'
-import { loadColorized, loadErasures, loadMasks } from './aiResults'
+import { prepareAi } from './aiResults'
 
 export interface FullResRender {
   bytes: Uint8Array
@@ -57,22 +57,15 @@ export async function renderFullRes(
     // An AI style: drawn from the picture the model made; without the model, the photo is drawn without it.
     const styled = await loadStyled(styleTarget(id), params.style)
     if (styled && 'image' in styled) r.setStyled(styled.image)
-    // AI areas: drawn with their masks; without a model, only their brush strokes
-    const masks = await loadMasks(styleTarget(id), params)
-    for (const [area, img] of masks) r.setAreaMask(area, img)
-    const erased = await loadErasures(styleTarget(id), params)
-    for (const [e, patch] of erased) r.setErasure(e, patch)
-    const colour = await loadColorized(styleTarget(id), params)
-    if (colour && 'image' in colour) r.setColorized(colour.image)
+    // AI areas: drawn with their masks (without a model, only their brush strokes); patches, depth and the rest
+    const free = await prepareAi(r, styleTarget(id), params)
     try {
       r.render(params, width, height)
       r.verifyOutput(width, height)
     } finally {
       bitmap.close()
       if (styled && 'image' in styled) styled.image.close()
-      for (const img of masks.values()) img.close()
-      for (const x of erased.values()) x.image.close()
-      if (colour && 'image' in colour) colour.image.close()
+      free()
     }
     const blob = await (
       await withMarks(canvas, params, sw, sh)

@@ -4,7 +4,8 @@ import { dirname, join } from 'path'
 import { describe, expect, test } from 'vitest'
 import { DEFAULT_EDITS } from '../../src/shared/edits'
 import { cacheUsage, cleanCache, countMissing, removeMissing } from '../../src/main/cacheUpkeep'
-import { strokesHash } from '../../src/main/models/aiTools'
+import { createHash } from 'crypto'
+import { pointsSpec, strokesHash } from '../../src/main/models/aiTools'
 import { addFolder } from '../../src/main/library/folders'
 import { saveEdits } from '../../src/main/library/edits'
 import {
@@ -89,7 +90,18 @@ describe('cache upkeep', () => {
     saveEdits(db, id, {
       ...DEFAULT_EDITS,
       colorize: 60,
+      haze: 20,
       areas: [
+        {
+          id: 't',
+          name: 'Boat',
+          kind: 'ai',
+          hidden: false,
+          invert: false,
+          ai: { model: 'esam', parts: [], points: [{ x: 0.5, y: 0.5, on: true }], pick: null },
+          strokes: { add: [], remove: [] },
+          adjust: {}
+        },
         {
           id: 'a',
           name: 'Sky',
@@ -105,21 +117,30 @@ describe('cache upkeep', () => {
     })
     const c = join(ud, 'cache')
     const h = strokesHash([stroke])
+    const sel = createHash('sha256')
+      .update(pointsSpec([{ x: 0.5, y: 0.5, on: true }]))
+      .digest('hex')
+      .slice(0, 16)
     const keep = [
       await put(join(c, 'masks', `${id}-100-5-scene-abcdef12-sky+water.png`)),
       await put(join(c, 'colorized', `${id}-100-5-ddcolor-abcdef12.png`)),
       await put(join(c, 'erase', `${id}-100-5-lama-abcdef12-${h}.png`)),
-      await put(join(c, 'erase', `${id}-100-5-lama-abcdef12-${h}.json`))
+      await put(join(c, 'erase', `${id}-100-5-lama-abcdef12-${h}.json`)),
+      await put(join(c, 'select', `${id}-100-5-esam-abcdef12-${sel}-1.png`)),
+      await put(join(c, 'select', `${id}-100-5-esam-abcdef12-${sel}.json`)),
+      await put(join(c, 'depth', `${id}-100-5-dav2-abcdef12.png`))
     ]
     const gone = [
       await put(join(c, 'masks', `${id}-100-5-scene-abcdef12-sky.png`), 100), // a part no longer used
       await put(join(c, 'masks', `${plain}-100-5-scene-abcdef12-sky+water.png`), 100),
       await put(join(c, 'colorized', `${plain}-100-5-ddcolor-abcdef12.png`), 100),
-      await put(join(c, 'erase', `${id}-100-5-lama-abcdef12-${'0'.repeat(16)}.png`), 100) // an undone erasure
+      await put(join(c, 'erase', `${id}-100-5-lama-abcdef12-${'0'.repeat(16)}.png`), 100), // an undone erasure
+      await put(join(c, 'select', `${id}-100-5-esam-abcdef12-${'1'.repeat(16)}-0.png`), 100), // other clicks
+      await put(join(c, 'deblurred', `${id}-100-5-nafnet-abcdef12.png`), 100) // not asked for
     ]
     const old = new Date(Date.now() - 3 * 3600_000)
     for (const p of [...keep, ...gone]) await utimes(p, old, old)
-    expect(await cleanCache(db, ud)).toEqual({ removed: 4, freedBytes: 400 })
+    expect(await cleanCache(db, ud)).toEqual({ removed: 6, freedBytes: 600 })
     for (const p of keep) expect(existsSync(p), p).toBe(true)
     for (const p of gone) expect(existsSync(p), p).toBe(false)
   })

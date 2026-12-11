@@ -1,9 +1,17 @@
 import { useState } from 'react'
-import { AREA_ADJUST, MAX_AREAS, type Area, type AreaAdjust, type EditParams } from '@shared/edits'
+import {
+  AREA_ADJUST,
+  MAX_AREAS,
+  MAX_TAPS,
+  type Area,
+  type AreaAdjust,
+  type EditParams
+} from '@shared/edits'
 import { partsOf, type ModelInfo } from '@shared/models'
 import { RangeSlider } from './HueMixer'
-import { newArea, type BrushState } from './areas'
+import { newArea, type BrushState, type DEPTH_BANDS } from './areas'
 import { MAIN_PARTS, maskModels, modelFor, sizeText } from './aiParts'
+import { VideoPicker } from './VideoPicker'
 
 /** What a background (or subject) can be replaced with. */
 const REPLACE: [string, string][] = [
@@ -55,9 +63,12 @@ export function AreasPanel(props: {
   models: ModelInfo[]
   /** AI areas whose part is being found, or can't be (its model is missing). */
   aiState: Record<string, 'finding' | 'missing' | 'error'>
+  /** Tap to select areas: which of the three candidates is shown (0 smallest). */
+  picks: Record<string, number>
 }): React.JSX.Element {
   const { params, selected } = props
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [choosingPhoto, setChoosingPhoto] = useState(false)
   const area = params.areas.find((a) => a.id === selected) ?? null
   const setArea = (a: Area, key?: string): void =>
     props.onChange({ ...params, areas: params.areas.map((x) => (x.id === a.id ? a : x)) }, key)
@@ -77,6 +88,37 @@ export function AreasPanel(props: {
       parts: [part.id],
       name: part.name
     })
+    props.onChange({ ...params, areas: [...params.areas, a] })
+    props.onSelect(a.id)
+    props.onBrush({ ...props.brush, mode: null })
+  }
+  const ready = (use: string): ModelInfo | null =>
+    props.models.find(
+      (m) => m.listed && m.supported && m.entry.use === use && m.state.kind === 'ready'
+    ) ??
+    props.models.find((m) => m.listed && m.supported && m.entry.use === use) ??
+    null
+  const tapModel = ready('select')
+  const depthModel = ready('depth')
+  const fetchIfNeeded = (m: ModelInfo): void => {
+    if (m.state.kind !== 'ready' && m.state.kind !== 'downloading')
+      void window.picx.addModel(m.entry.id)
+  }
+  const addTap = (m: ModelInfo): void => {
+    fetchIfNeeded(m)
+    const a = newArea('ai', params.areas, {
+      model: m.entry.id,
+      parts: [],
+      name: 'Selection',
+      tap: true
+    })
+    props.onChange({ ...params, areas: [...params.areas, a] })
+    props.onSelect(a.id)
+    props.onBrush({ ...props.brush, mode: null })
+  }
+  const addDepth = (m: ModelInfo, band: keyof typeof DEPTH_BANDS): void => {
+    fetchIfNeeded(m)
+    const a = newArea('depth', params.areas, undefined, band)
     props.onChange({ ...params, areas: [...params.areas, a] })
     props.onSelect(a.id)
     props.onBrush({ ...props.brush, mode: null })
@@ -104,6 +146,44 @@ export function AreasPanel(props: {
           </button>
         ))}
       </div>
+      {(tapModel || depthModel) && (
+        <div className="presets ai-parts">
+          {tapModel && (
+            <button
+              onClick={() => addTap(tapModel)}
+              disabled={full}
+              data-testid="add-tap"
+              title={
+                tapModel.state.kind === 'ready'
+                  ? 'Click anything on the photo to select it'
+                  : `Needs ${tapModel.entry.name} (${sizeText(tapModel.entry.bytes)}, ${tapModel.entry.licence}): click to download`
+              }
+            >
+              + Tap to select
+              {badge(tapModel) && <span className="badge">{badge(tapModel)}</span>}
+            </button>
+          )}
+          {depthModel &&
+            (['near', 'far'] as const).map((band) => (
+              <button
+                key={band}
+                onClick={() => addDepth(depthModel, band)}
+                disabled={full}
+                data-testid={`add-${band}`}
+                title={
+                  depthModel.state.kind === 'ready'
+                    ? band === 'near'
+                      ? 'What is close to the camera'
+                      : 'What is far away'
+                    : `Needs ${depthModel.entry.name} (${sizeText(depthModel.entry.bytes)}, ${depthModel.entry.licence}): click to download`
+                }
+              >
+                + {band === 'near' ? 'Near' : 'Far'}
+                {badge(depthModel) && <span className="badge">{badge(depthModel)}</span>}
+              </button>
+            ))}
+        </div>
+      )}
       {masks.length > 0 && (
         <div className="presets ai-parts">
           {main.map(({ model, part }) => (
@@ -255,6 +335,92 @@ export function AreasPanel(props: {
               onCommit={props.onCommit}
             />
           )}
+          {area.ai?.points && (
+            <div className="tap-tools">
+              <p className="muted tool-hint" data-testid="tap-hint">
+                {!area.ai.points.length
+                  ? 'Click what you want on the photo.'
+                  : area.ai.points.length >= MAX_TAPS
+                    ? `That’s the most clicks (${MAX_TAPS}). Use the brush to fix the rest.`
+                    : 'Click to add more; ⌥ Alt-click to take a place away.'}
+              </p>
+              <div className="presets">
+                {(['Smaller', 'Larger'] as const).map((label) => {
+                  const now = area.ai!.pick ?? props.picks[area.id] ?? null
+                  const next = now == null ? null : now + (label === 'Smaller' ? -1 : 1)
+                  return (
+                    <button
+                      key={label}
+                      data-testid={`tap-${label.toLowerCase()}`}
+                      disabled={!area.ai!.points!.length || next == null || next < 0 || next > 2}
+                      onClick={() =>
+                        setArea({ ...area, ai: { ...area.ai!, pick: next as 0 | 1 | 2 } })
+                      }
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+                <button
+                  disabled={!area.ai.points.length}
+                  onClick={() =>
+                    setArea({
+                      ...area,
+                      ai: { ...area.ai!, points: area.ai!.points!.slice(0, -1), pick: null }
+                    })
+                  }
+                >
+                  Undo click
+                </button>
+              </div>
+            </div>
+          )}
+          {area.kind === 'depth' && area.depth && (
+            <>
+              <RangeSlider
+                label="From (near)"
+                min={0}
+                max={100}
+                value={Math.round(area.depth.from * 100)}
+                testId="depth-from"
+                onChange={(v) =>
+                  setArea(
+                    { ...area, depth: { ...area.depth!, from: Math.min(v / 100, area.depth!.to) } },
+                    `area-${area.id}-from`
+                  )
+                }
+                onCommit={props.onCommit}
+              />
+              <RangeSlider
+                label="To (far)"
+                min={0}
+                max={100}
+                value={Math.round(area.depth.to * 100)}
+                testId="depth-to"
+                onChange={(v) =>
+                  setArea(
+                    { ...area, depth: { ...area.depth!, to: Math.max(v / 100, area.depth!.from) } },
+                    `area-${area.id}-to`
+                  )
+                }
+                onCommit={props.onCommit}
+              />
+              <RangeSlider
+                label="Soft edge"
+                min={0}
+                max={50}
+                value={Math.round(area.depth.feather * 100)}
+                testId="depth-feather"
+                onChange={(v) =>
+                  setArea(
+                    { ...area, depth: { ...area.depth!, feather: v / 100 } },
+                    `area-${area.id}-feather`
+                  )
+                }
+                onCommit={props.onCommit}
+              />
+            </>
+          )}
           <div className="presets">
             <button
               className={props.brush.mode === 'add' ? 'on' : ''}
@@ -289,7 +455,8 @@ export function AreasPanel(props: {
               onCommit={() => undefined}
             />
           )}
-          {area.ai?.parts.some((x) => x === 'subject' || x === 'background') && (
+          {(area.ai?.points ||
+            area.ai?.parts.some((x) => ['subject', 'background', 'sky'].includes(x))) && (
             <div className="background-tools">
               <RangeSlider
                 label="Blur"
@@ -307,11 +474,19 @@ export function AreasPanel(props: {
                     key={color}
                     aria-label={`Replace with ${name}`}
                     title={name}
-                    className={`${area.replace?.color === color ? 'on' : ''} ${color === 'transparent' ? 'checker' : ''}`}
+                    className={`${area.replace && 'color' in area.replace && area.replace.color === color ? 'on' : ''} ${color === 'transparent' ? 'checker' : ''}`}
                     style={color === 'transparent' ? undefined : { background: color }}
                     onClick={() => setArea({ ...area, replace: { color } })}
                   />
                 ))}
+                <button
+                  className={`ghost small ${area.replace && 'photo' in area.replace ? 'on' : ''}`}
+                  data-testid="replace-photo"
+                  title="Show another of your photos here, such as a different sky"
+                  onClick={() => setChoosingPhoto(true)}
+                >
+                  {area.replace && 'photo' in area.replace ? 'Another photo…' : 'Photo…'}
+                </button>
                 {area.replace && (
                   <button
                     className="ghost small"
@@ -321,7 +496,23 @@ export function AreasPanel(props: {
                   </button>
                 )}
               </div>
+              {area.replace && 'photo' in area.replace && (
+                <p className="muted tool-hint">
+                  Use the sliders below to match its light to this photo.
+                </p>
+              )}
             </div>
+          )}
+          {choosingPhoto && (
+            <VideoPicker
+              kind="photo"
+              title="Show a photo here"
+              onClose={() => setChoosingPhoto(false)}
+              onPick={(m) => {
+                setChoosingPhoto(false)
+                setArea({ ...area, replace: { photo: m.id } })
+              }}
+            />
           )}
           <div className="recolour">
             <span className="muted">Colour</span>

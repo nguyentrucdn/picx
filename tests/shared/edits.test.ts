@@ -508,4 +508,50 @@ describe('project 3 fields', () => {
     expect(p.areas[0].ai).toBeUndefined()
     expect(p.areas[0].color).toBeUndefined()
   })
+
+  test('tap to select keeps its clicks (at most 6, inside the photo) and its pick', () => {
+    const pts = Array.from({ length: 9 }, (_, i) => ({ x: i / 10, y: 1.4, on: i !== 1 }))
+    const [a] = normalizeEdits({
+      areas: [ai({ ai: { model: 'select-esam', parts: [], points: pts, pick: 2 } })]
+    }).areas
+    expect(a.ai!.points).toHaveLength(6)
+    expect(a.ai!.points![1]).toEqual({ x: 0.1, y: 1, on: false })
+    expect(a.ai!.parts).toEqual([])
+    expect(a.ai!.pick).toBe(2)
+    const [b] = normalizeEdits({
+      areas: [ai({ ai: { model: 'm', parts: [], points: [{ x: 0.5, y: 0.5 }], pick: 7 } })]
+    }).areas
+    expect(b.ai).toEqual({
+      model: 'm',
+      parts: [],
+      points: [{ x: 0.5, y: 0.5, on: true }],
+      pick: null
+    })
+  })
+
+  test('depth areas, replacing with a photo, haze, fix shake and lens blur', () => {
+    const p = normalizeEdits({
+      haze: -300,
+      deblur: 40,
+      lensBlur: { amount: 250, focus: -1 },
+      areas: [
+        { id: 'd', name: 'Far', kind: 'depth', depth: { from: 0.6, to: 2, feather: 0.9 } },
+        { id: 'e', name: 'Near', kind: 'depth' },
+        ai({ id: 's', replace: { photo: 12 } }),
+        ai({ id: 't', replace: { photo: -3 } })
+      ]
+    })
+    expect(p.haze).toBe(-100)
+    expect(p.deblur).toBe(40)
+    expect(p.lensBlur).toEqual({ amount: 100, focus: 0 })
+    expect(p.areas[0].depth).toEqual({ from: 0.6, to: 1, feather: 0.5 })
+    expect(p.areas[1].depth).toEqual({ from: 0, to: 1, feather: 0.1 })
+    expect(p.areas[2].replace).toEqual({ photo: 12 })
+    expect(p.areas[3].replace).toBeUndefined()
+    expect(lookOf(p).haze).toBe(-100)
+    expect(isIdentity(normalizeEdits({ lensBlur: { amount: 10, focus: 0.5 } }))).toBe(false)
+    const old = normalizeEdits({ exposure: 0.2 })
+    expect(old.lensBlur).toEqual({ amount: 0, focus: 0 })
+    expect([old.haze, old.deblur]).toEqual([0, 0])
+  })
 })

@@ -47,6 +47,8 @@ def _to_input(im: Image.Image, r: dict, dtype: str) -> np.ndarray:
         if r["channels"] == "bgr":
             mean, std = mean[::-1], std[::-1]
         a = (a - mean) / std
+    elif r.get("norm") == "center":
+        a = a - 0.5
     if r["layout"] == "nchw":
         a = a.transpose(2, 0, 1)
     a = np.ascontiguousarray(a[None] if r.get("batch", True) else a)

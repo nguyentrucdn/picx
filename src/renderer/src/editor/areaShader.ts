@@ -12,11 +12,16 @@ uniform bool u_hasAi;        // false while the mask is not there (being made, o
 uniform vec4 u_recolor;      // the colour to move toward, and how far (0–1)
 uniform sampler2D u_blurred; // the picture so far, blurred (read like u_prev)
 uniform bool u_hasBlur;
-uniform int u_replaceMode;   // 0 none, 1 a colour, 2 transparent
+uniform int u_replaceMode;   // 0 none, 1 a colour, 2 transparent, 3 another photo
 uniform vec3 u_replace;
+uniform sampler2D u_replaceImg; // mode 3: the photo shown in the area, covering the finished picture
+uniform vec4 u_cover;        // where: its uv = v_uv * u_cover.xy + u_cover.zw
+uniform sampler2D u_depth;   // how near each place is (red: 1 near), on the original photo
+uniform bool u_hasDepth;
+uniform vec3 u_band;         // a depth area: from, to (0 near … 1 far) and the soft edge
 uniform sampler2D u_low;     // the photo, small and blurred (for clarity)
 uniform mat3 u_geom;
-uniform int u_kind;          // −1 copy, 0 gradient, 1 radial, 2 brush only, 3 AI
+uniform int u_kind;          // −1 copy, 0 gradient, 1 radial, 2 brush only, 3 AI, 4 depth
 uniform vec4 u_line;         // gradient: from (x1, y1) to (x2, y2), photo 0–1
 uniform vec4 u_ellipse;      // radial: centre, radii (fractions of the long side)
 uniform vec2 u_shape;        // radial: angle (radians), feather 0–1
@@ -61,6 +66,13 @@ float shape(vec2 uv) {
     return 1.0 - smoothstep(1.0 - f, 1.0, r);
   }
   if (u_kind == 3 && u_hasAi) return texture(u_aiMask, uv).r;
+  if (u_kind == 4 && u_hasDepth) {
+    float far = 1.0 - texture(u_depth, uv).r;
+    float f = max(u_band.z, 0.002);
+    float lo = u_band.x <= 0.0 ? 1.0 : smoothstep(u_band.x - f, u_band.x + f, far);
+    float hi = u_band.y >= 1.0 ? 1.0 : 1.0 - smoothstep(u_band.y - f, u_band.y + f, far);
+    return lo * hi;
+  }
   return 0.0;
 }
 
@@ -79,7 +91,9 @@ void main() {
   if (m <= 0.0) { outColor = cp; return; }
 
   vec3 a = u_hasBlur ? texture(u_blurred, here).rgb : c;
-  if (u_clarity != 0.0) {
+  // another photo: the area's adjustments then work on it (to match its light to this photo's)
+  if (u_replaceMode == 3) a = texture(u_replaceImg, v_uv * u_cover.xy + u_cover.zw).rgb;
+  if (u_clarity != 0.0 && u_replaceMode != 3) {
     float l = dot(a, LUMA);
     float around = dot(texture(u_low, uv).rgb, LUMA);
     a += (l - around) * u_clarity * 0.6 * (1.0 - pow(abs(2.0 * clamp(l, 0.0, 1.0) - 1.0), 2.0));
@@ -109,7 +123,6 @@ void main() {
   outColor = vec4(o, u_replaceMode == 2 && !u_overlay ? alpha * (1.0 - m) : alpha);
 }`
 
-
 /**
  * One direction of a Gaussian blur (13 taps over ±2σ, u_step apart): from a picture stored like the area pass's
  * (read at (x, 1 − y)) into another stored the same way.
@@ -130,4 +143,68 @@ void main() {
     w += k;
   }
   outColor = s / w;
+}`
+
+/**
+ * Lens blur, first pass, at a reduced size: each pixel gathers the picture around it over a disc as wide as its blur.
+ * A neighbour counts only if its own blur reaches this pixel, so things in focus never spread into the blur around
+ * them. Blur radius (in pixels of this pass) comes from how far each place's distance is from the focus. Reads and
+ * writes pictures stored like the area passes (read at (x, 1 − y)).
+ */
+export const LENS_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform sampler2D u_depth;
+uniform mat3 u_geom;
+uniform vec2 u_px;      // one pixel of this pass, in uv
+uniform vec3 u_lens;    // focus distance (0 near … 1 far), the largest radius (pixels of this pass), how wide the sharp band is
+in vec2 v_uv;
+out vec4 outColor;
+float radiusAt(vec2 at) {
+  vec3 q = u_geom * vec3(at, 1.0);
+  float far = 1.0 - texture(u_depth, q.xy / q.z).r;
+  return u_lens.y * smoothstep(u_lens.z, u_lens.z + 0.35, abs(far - u_lens.x));
+}
+void main() {
+  vec2 t = vec2(v_uv.x, 1.0 - v_uv.y);
+  float r = radiusAt(v_uv);
+  vec3 sum = texture(u_src, t).rgb;
+  float total = 1.0;
+  const int N = 64;
+  for (int i = 1; i < N; i++) {
+    // a golden-angle spiral: even cover of the disc
+    float d = sqrt(float(i) / float(N)) * u_lens.y;
+    if (d > r + 1.0) continue;
+    float a = float(i) * 2.39996323;
+    vec2 off = vec2(cos(a), sin(a)) * d * u_px;
+    float rs = radiusAt(v_uv + off);
+    float w = clamp(rs - d + 1.0, 0.0, 1.0) * clamp(r - d + 1.0, 0.0, 1.0);
+    sum += texture(u_src, t + vec2(off.x, -off.y)).rgb * w;
+    total += w;
+  }
+  outColor = vec4(sum / total, 1.0);
+}`
+
+/**
+ * Lens blur, second pass, at full size: the sharp picture where things are in focus, the blurred one by how much
+ * each place is blurred. The sharp picture is read like the area passes'; the blurred one likewise.
+ */
+export const LENS_MIX_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D u_sharp;
+uniform sampler2D u_blurred;
+uniform sampler2D u_depth;
+uniform mat3 u_geom;
+uniform vec3 u_lens;    // as in the first pass; y in pixels of the first pass
+uniform float u_scale;  // pixels of this pass per pixel of the first
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec2 t = vec2(v_uv.x, 1.0 - v_uv.y);
+  vec4 sharp = texture(u_sharp, t);
+  vec3 q = u_geom * vec3(v_uv, 1.0);
+  float far = 1.0 - texture(u_depth, q.xy / q.z).r;
+  float r = u_lens.y * u_scale * smoothstep(u_lens.z, u_lens.z + 0.35, abs(far - u_lens.x));
+  float k = smoothstep(0.5, 1.5 * max(u_scale, 1.0), r);
+  outColor = vec4(mix(sharp.rgb, texture(u_blurred, t).rgb, k), sharp.a);
 }`

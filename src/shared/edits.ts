@@ -79,23 +79,43 @@ export type AreaAdjust = (typeof AREA_ADJUST)[number]
 export interface Area {
   id: string
   name: string
-  kind: 'gradient' | 'radial' | 'brush' | 'ai'
+  kind: 'gradient' | 'radial' | 'brush' | 'ai' | 'depth'
   hidden: boolean
   invert: boolean
   /** From (x1, y1), fully in, to (x2, y2), fully out. */
   gradient?: { x1: number; y1: number; x2: number; y2: number }
   /** An ellipse: centre, radii (fractions of the long side), angle in degrees, feather 0–1. */
   radial?: { cx: number; cy: number; rx: number; ry: number; angle: number; feather: number }
-  /** An area found by an AI model: which model, and which of its parts (sky, hair, …). */
-  ai?: { model: string; parts: string[] }
+  /**
+   * An area found by an AI model: which model, and which of its parts (sky, hair, …). Tap to select instead has the
+   * points clicked (photo 0–1; `on` false takes away) and which of the model's three candidates, smallest first
+   * (null: the model's best guess); its parts are [].
+   */
+  ai?: { model: string; parts: string[]; points?: TapPoint[]; pick?: 0 | 1 | 2 | null }
+  /** A depth area: how far away, 0 nearest to 1 farthest, with a soft edge (0–0.5). */
+  depth?: { from: number; to: number; feather: number }
   strokes: { add: Stroke[]; remove: Stroke[] }
   adjust: Partial<Record<AreaAdjust, number>>
   /** Recolour: move the area's colour toward this one, keeping its light and shade; strength 0–100. */
   color?: { hex: string; strength: number }
   /** Blur the area (backgrounds), 0–100. */
   blur?: number
-  /** Replace the area with a colour, or make it transparent. */
-  replace?: { color: string } | null
+  /** Replace the area with a colour, make it transparent, or show another library photo there (a sky). */
+  replace?: { color: string } | { photo: number } | null
+}
+/** A click of Tap to select, on the original photo (0–1); `on` false takes that place away. */
+export interface TapPoint {
+  x: number
+  y: number
+  on: boolean
+}
+/** Tap to select's clicks as they are named in a URL: `x~y~1_x~y~0` (photo 0–1; 1 adds, 0 takes away). */
+export const pointsSpec = (points: TapPoint[]): string =>
+  points.map((p) => `${+p.x.toFixed(5)}~${+p.y.toFixed(5)}~${p.on ? 1 : 0}`).join('_')
+/** Lens blur: how much (0–100), and the distance kept sharp (0 nearest to 1 farthest). */
+export interface LensBlur {
+  amount: number
+  focus: number
 }
 /** Something brushed over, to be filled in from its surroundings by an AI model. */
 export interface Erasure {
@@ -119,6 +139,8 @@ export interface Sticker {
   flip: boolean
 }
 export const MAX_AREAS = 8
+/** Clicks of one Tap to select area (the model takes at most 6). */
+export const MAX_TAPS = 6
 
 /** A built-in effect or an AI style, blended with the photo by strength (0–100). `ref`: the picture whose look "your own style" copies. */
 export interface StyleEdit {
@@ -143,6 +165,11 @@ export interface EditParams {
   noise: number
   vignette: number
   colorize: number
+  /** −100 clears haze, +100 adds fog; strongest far away (needs the depth model). */
+  haze: number
+  /** Fix camera shake with an AI model, this strong. */
+  deblur: number
+  lensBlur: LensBlur
   rotate90: 0 | 1 | 2 | 3
   straighten: number
   /** Perspective: leaning buildings (vertical) and walls seen from the side (horizontal). */
@@ -183,6 +210,9 @@ export const DEFAULT_EDITS: EditParams = {
   noise: 0,
   vignette: 0,
   colorize: 0,
+  haze: 0,
+  deblur: 0,
+  lensBlur: { amount: 0, focus: 0 },
   rotate90: 0,
   straighten: 0,
   perspV: 0,
@@ -222,6 +252,9 @@ export const RANGES = {
   vignette: [-100, 100],
   /** Colour a black-and-white photo with an AI model, this strong. */
   colorize: [0, 100],
+  haze: [-100, 100],
+  /** Fix camera shake with an AI model, this strong. */
+  deblur: [0, 100],
   straighten: [-45, 45],
   perspV: [-100, 100],
   perspH: [-100, 100]
@@ -439,7 +472,7 @@ const strokeList = (x: unknown, max: number): Stroke[] =>
 const PART = /^[a-z0-9-]{1,30}$/
 
 function normalizeArea(a: Record<string, unknown>): Area | null {
-  const kind = (['gradient', 'radial', 'brush', 'ai'] as const).find((k) => k === a.kind)
+  const kind = (['gradient', 'radial', 'brush', 'ai', 'depth'] as const).find((k) => k === a.kind)
   if (!kind || typeof a.id !== 'string' || !/^[\w-]{1,40}$/.test(a.id)) return null
   const aiOf = (x: unknown): Area['ai'] | null => {
     const v = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
@@ -451,6 +484,15 @@ function normalizeArea(a: Record<string, unknown>): Area | null {
         )
       )
     ].slice(0, 4)
+    const points = list(v.points, MAX_TAPS, (q) =>
+      typeof q.x === 'number' && typeof q.y === 'number'
+        ? { x: clamp(unit(q.x), 0, 1), y: clamp(unit(q.y), 0, 1), on: q.on !== false }
+        : null
+    )
+    if (points.length) {
+      const pick = v.pick === 0 || v.pick === 1 || v.pick === 2 ? v.pick : null
+      return { model: v.model, parts: [], points, pick }
+    }
     return parts.length ? { model: v.model, parts } : null
   }
   const ai = kind === 'ai' ? aiOf(a.ai) : null
@@ -459,6 +501,7 @@ function normalizeArea(a: Record<string, unknown>): Area | null {
     x && typeof x === 'object' ? (x as Record<string, unknown>) : {}
   const g = o(a.gradient)
   const r = o(a.radial)
+  const d = o(a.depth)
   const adjust: Partial<Record<AreaAdjust, number>> = {}
   for (const k of AREA_ADJUST) {
     const v = o(a.adjust)[k]
@@ -495,6 +538,15 @@ function normalizeArea(a: Record<string, unknown>): Area | null {
         }
       : {}),
     ...(ai ? { ai } : {}),
+    ...(kind === 'depth'
+      ? {
+          depth: {
+            from: clamp(num(d.from), 0, 1),
+            to: clamp(d.to === undefined ? 1 : num(d.to), 0, 1),
+            feather: clamp(d.feather === undefined ? 0.1 : num(d.feather), 0, 0.5)
+          }
+        }
+      : {}),
     strokes: { add: strokeList(strokes.add, 300), remove: strokeList(strokes.remove, 300) },
     adjust,
     ...areaLooks(a)
@@ -519,6 +571,8 @@ function areaLooks(a: Record<string, unknown>): Pick<Area, 'color' | 'blur' | 'r
     (r.color === 'transparent' || HEX.test(r.color))
   )
     out.replace = { color: r.color.toLowerCase() }
+  else if (r && typeof r === 'object' && Number.isInteger(r.photo) && (r.photo as number) > 0)
+    out.replace = { photo: r.photo as number }
   return out
 }
 
@@ -628,6 +682,11 @@ export function normalizeEdits(x: unknown): EditParams {
   })
   p.preset = typeof o.preset === 'string' && o.preset in PRESETS ? o.preset : null
   p.style = normalizeStyle(o.style)
+  const lb = (o.lensBlur && typeof o.lensBlur === 'object' ? o.lensBlur : {}) as Record<
+    string,
+    unknown
+  >
+  p.lensBlur = { amount: clamp(num(lb.amount), 0, 100), focus: clamp(num(lb.focus), 0, 1) }
   return p
 }
 
@@ -666,7 +725,8 @@ export function isIdentity(p: EditParams): boolean {
     p.border.width === 0 &&
     !p.areas.length &&
     !p.stickers.length &&
-    !p.erasures.length
+    !p.erasures.length &&
+    p.lensBlur.amount === 0
   )
 }
 

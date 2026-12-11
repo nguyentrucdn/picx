@@ -10,14 +10,14 @@ from .runner import CRASH_ERROR, Job, ModelsUnavailable, Runner
 
 EXIT_MODELS_BROKEN = 3
 from .store import Store
-from .aitools import colorize, erase, make_mask, upscale
+from .aitools import colorize, deblur, depth, erase, make_mask, select, upscale
 from .faces import face_spots
 from .models import Models
 from .stylize import stylize
 
 
 # Requests that take seconds (a model run on a whole photo): one at a time, on their own thread.
-STYLING_THREAD = ("stylize", "faces", "mask", "colorize", "erase", "upscale")
+STYLING_THREAD = ("stylize", "faces", "mask", "colorize", "erase", "upscale", "select", "depth", "deblur")
 
 
 class Server:
@@ -123,6 +123,12 @@ class Server:
                     result = colorize(str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]))
                 elif method == "erase":
                     result = erase(str(p["photo"]), str(p["model"]), dict(p["recipe"]), list(p["strokes"]), str(p["out"]))
+                elif method == "select":
+                    result = select(str(p["photo"]), str(p["model"]), dict(p["recipe"]), list(p["points"]), str(p["out"]))
+                elif method == "depth":
+                    result = depth(str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]))
+                elif method == "deblur":
+                    result = deblur(str(p["photo"]), str(p["model"]), dict(p["recipe"]), str(p["out"]))
                 elif method == "upscale":
                     scale = int(p["scale"])
                     if scale not in (2, 4):

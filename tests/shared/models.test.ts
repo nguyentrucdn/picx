@@ -79,6 +79,21 @@ describe('catalog', () => {
     expect(c.models[0].note).toBe('Best on faces')
   })
 
+  test('the new kinds of model parse; a kind from a newer picx is skipped, not fatal', () => {
+    const c = parseCatalog({
+      ...good,
+      models: [
+        { ...entry, id: 'sel', use: 'select' },
+        { ...entry, id: 'dep', use: 'depth' },
+        { ...entry, id: 'shake', use: 'deblur' },
+        { ...entry, id: 'later', use: 'teleport' }
+      ]
+    })!
+    expect(c.models.map((m) => m.use)).toEqual(['select', 'depth', 'deblur'])
+    expect(recipeSupported({ ...recipe, norm: 'center' })).toBe(true)
+    expect(recipeSupported({ ...recipe, norm: 'half' })).toBe(false)
+  })
+
   test('built-in styles', () => {
     expect(BUILTIN_STYLES.map((s) => s.name)).toEqual([
       'Cartoon',

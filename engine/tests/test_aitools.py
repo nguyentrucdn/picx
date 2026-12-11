@@ -243,3 +243,98 @@ def test_upscale_keeps_alpha(tmp_path):
     o = np.asarray(Image.open(tmp_path / "o.png"))
     assert o.shape == (440, 600, 4)
     assert o[:, :100, 3].max() < 10 and o[:, -100:, 3].min() > 245
+
+
+# --- tap to select, depth, fix shake ---------------------------------------------------------------------------------
+from picx_engine.aitools import deblur, depth, select  # noqa: E402
+
+
+def select_model(path, side=64):
+    """EfficientSAM's shape: three candidates (bright half, everything, nothing) and their scores (0.9, 0.1, 0.5)."""
+    ins = [
+        helper.make_tensor_value_info("img", TensorProto.FLOAT, [1, 3, side, side]),
+        helper.make_tensor_value_info("pts", TensorProto.FLOAT, [1, 1, 6, 2]),
+        helper.make_tensor_value_info("lab", TensorProto.FLOAT, [1, 1, 6]),
+    ]
+    outs = [helper.make_tensor_value_info("masks", TensorProto.FLOAT, None), helper.make_tensor_value_info("iou", TensorProto.FLOAT, None)]
+    nodes = [
+        helper.make_node("ReduceMean", ["img"], ["b"], axes=[1], keepdims=1),
+        helper.make_node("Sub", ["b", "half"], ["c"]),
+        helper.make_node("Mul", ["c", "ten"], ["c0"]),
+        helper.make_node("Mul", ["b", "zero"], ["z"]),
+        helper.make_node("Add", ["z", "one"], ["c1"]),
+        helper.make_node("Sub", ["z", "one"], ["c2"]),
+        helper.make_node("Concat", ["c0", "c1", "c2"], ["m"], axis=1),
+        helper.make_node("Unsqueeze", ["m", "ax0"], ["masks"]),
+        helper.make_node("ReduceSum", ["pts"], ["sp"], keepdims=0),
+        helper.make_node("ReduceSum", ["lab"], ["sl"], keepdims=0),
+        helper.make_node("Add", ["sp", "sl"], ["s"]),
+        helper.make_node("Mul", ["s", "zero"], ["s0"]),
+        helper.make_node("Add", ["scores", "s0"], ["iou"]),
+    ]
+    inits = [_const("half", 0.5), _const("ten", 10), _const("zero", 0), _const("one", 1),
+             helper.make_tensor("ax0", TensorProto.INT64, [1], [0]),
+             helper.make_tensor("scores", TensorProto.FLOAT, [1, 1, 3], [0.9, 0.1, 0.5])]
+    m = helper.make_model(helper.make_graph(nodes, "s", ins, outs, initializer=inits), opset_imports=[helper.make_opsetid("", 13)])
+    m.ir_version = 8
+    onnx.save(m, path)
+    return str(path)
+
+
+def test_select_writes_three_candidates_smallest_first_and_names_the_best(tmp_path):
+    out = tmp_path / "sel"
+    r = select(halves(tmp_path / "p.png"), select_model(tmp_path / "s.onnx"), recipe(fixed=[64, 64]), [{"x": 0.2, "y": 0.5, "on": True}, {"x": 0.8, "y": 0.5, "on": False}], str(out))
+    assert r["best"] == 1 and (r["width"], r["height"]) == (120, 80)
+    a, b, c = (np.asarray(Image.open(f"{out}-{k}.png")) for k in range(3))
+    assert a.shape == (80, 120) and a.max() < 10  # nothing
+    assert b[:, :50].min() > 240 and b[:, 70:].max() < 15  # the bright half
+    assert c.min() > 150  # everything
+
+
+def test_select_refuses_too_many_points(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError):
+        select(halves(tmp_path / "p.png"), select_model(tmp_path / "s.onnx"), recipe(fixed=[64, 64]), [{"x": 0.5, "y": 0.5}] * 7, str(tmp_path / "x"))
+
+
+def nearness_model(path):
+    """Relative nearness as Depth Anything gives it (batch × height × width): how bright the picture is."""
+    return _save(path, [helper.make_node("ReduceMean", ["x"], ["y"], axes=[1], keepdims=0)])
+
+
+def test_depth_is_white_where_near_and_follows_the_photo(tmp_path):
+    out = tmp_path / "d.png"
+    r = depth(halves(tmp_path / "p.png", 300, 200), nearness_model(tmp_path / "d.onnx"), recipe(multiple=14, maxSide=98), str(out))
+    d = np.asarray(Image.open(out))
+    assert r == {"width": 300, "height": 200} and d.shape == (200, 300)
+    assert d[:, :140].min() > 235 and d[:, 160:].max() < 20  # sharp at the photo's own edge despite the small model size
+
+
+def shift_model(path):
+    """Changes every picture the same way (half as bright, plus a quarter), after a 3 × 3 blur so tiles need margins."""
+    nodes = [
+        helper.make_node("AveragePool", ["x"], ["p"], kernel_shape=[3, 3], pads=[1, 1, 1, 1], count_include_pad=0),
+        helper.make_node("Mul", ["p", "half"], ["h"]),
+        helper.make_node("Add", ["h", "quarter"], ["y"]),
+    ]
+    return _save(path, nodes, [_const("half", 0.5), _const("quarter", 0.25)])
+
+
+def test_deblur_full_size_in_tiles_without_seams(tmp_path):
+    png, a = gradient(tmp_path / "g.png")
+    model = shift_model(tmp_path / "s.onnx")
+    r = deblur(png, model, recipe(multiple=8, maxSide=4096), str(tmp_path / "t.png"), tile=32)
+    deblur(png, model, recipe(multiple=8, maxSide=4096), str(tmp_path / "w.png"), tile=4096)
+    t, w = (np.asarray(Image.open(tmp_path / n)).astype(int) for n in ("t.png", "w.png"))
+    assert r == {"width": 150, "height": 110}
+    assert np.abs(t - w).max() <= 1
+    assert np.abs(w[5:-5, 5:-5] - (a[5:-5, 5:-5] * 0.5 + 64)).max() <= 3
+
+
+def test_deblur_on_a_smaller_copy_adds_what_changed_to_the_photo(tmp_path):
+    png, a = gradient(tmp_path / "g.png")
+    deblur(png, shift_model(tmp_path / "s.onnx"), recipe(multiple=8, maxSide=60), str(tmp_path / "o.png"))
+    o = np.asarray(Image.open(tmp_path / "o.png")).astype(int)
+    assert o.shape == a.shape
+    assert np.abs(o[8:-8, 8:-8] - (a[8:-8, 8:-8] * 0.5 + 64)).max() <= 8
