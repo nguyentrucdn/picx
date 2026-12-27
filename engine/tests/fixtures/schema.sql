@@ -208,5 +208,12 @@ CREATE TABLE photo_text (
     content_hash TEXT NOT NULL,
     text TEXT NOT NULL,
     read_at INTEGER NOT NULL
+  , boxes TEXT);
+CREATE TABLE bulk_undo (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    params TEXT,
+    version_after INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    made_at INTEGER NOT NULL
   );
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;

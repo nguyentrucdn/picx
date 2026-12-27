@@ -5,6 +5,8 @@ import { useLibraryData } from '../lib/hooks'
 import { errorText, useApp } from '../store'
 import { isCopyKey, useNote } from '../lib/useNote'
 import { copyItems } from '../lib/copyFiles'
+import { flagItems, rateItems, reviewKeyAction } from '../lib/rateFlag'
+import { reviewKeyAllowed } from '../lib/reviewKeys'
 import { FILE_MANAGER } from '../lib/fileManager'
 import { showMenu, TILE_MENU, type MenuAction } from '../lib/contextMenu'
 import type { MenuEntry } from './MoreMenu'
@@ -29,7 +31,10 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   const [trashing, setTrashing] = useState<number[] | null>(null)
   const [note, showNote] = useNote()
   const copy = useCallback(
-    (ids: number[]) => void copyItems(ids, showNote).catch((e) => showNote(`They couldn’t be copied. ${errorText(e)}`)),
+    (ids: number[]) =>
+      void copyItems(ids, showNote).catch((e) =>
+        showNote(`They couldn’t be copied. ${errorText(e)}`)
+      ),
     [showNote]
   )
   // The single selected photo, when it is in a group of similar photos.
@@ -40,7 +45,9 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
     setGrouped(null)
     if (single == null) return
     let alive = true
-    void window.picx.getMedia(single).then((m) => alive && setGrouped(m && m.groupSize > 1 ? m : null))
+    void window.picx
+      .getMedia(single)
+      .then((m) => alive && setGrouped(m && m.groupSize > 1 ? m : null))
     return () => {
       alive = false
     }
@@ -58,19 +65,41 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
   }, [selection])
 
   // What the bar's buttons do, to any items: shared with the right-click menu.
-  const after = (p: Promise<unknown>): void => void p.then(clear).catch((e) => showNote(errorText(e)))
+  const after = (p: Promise<unknown>): void =>
+    void p.then(clear).catch((e) => showNote(errorText(e)))
   const act = {
-    removeFromAlbum: (ids: number[]) => after(window.picx.removeFromAlbum(useApp.getState().query.albumId!, ids)),
-    notInCollection: (ids: number[]) => after(window.picx.excludeFromCollection(useApp.getState().query.collectionId!, ids, !!useApp.getState().query.stacks)),
-    notThisPerson: (ids: number[]) => after(window.picx.excludeFromPerson(useApp.getState().query.personId!, ids, !!useApp.getState().query.stacks)),
+    removeFromAlbum: (ids: number[]) =>
+      after(window.picx.removeFromAlbum(useApp.getState().query.albumId!, ids)),
+    notInCollection: (ids: number[]) =>
+      after(
+        window.picx.excludeFromCollection(
+          useApp.getState().query.collectionId!,
+          ids,
+          !!useApp.getState().query.stacks
+        )
+      ),
+    notThisPerson: (ids: number[]) =>
+      after(
+        window.picx.excludeFromPerson(
+          useApp.getState().query.personId!,
+          ids,
+          !!useApp.getState().query.stacks
+        )
+      ),
     putBack: (ids: number[]) => {
       const q = useApp.getState().query
-      after(q.removedFromPerson != null ? window.picx.putBackInPerson(q.removedFromPerson, ids) : window.picx.putBackInCollection(q.removedFrom!, ids))
+      after(
+        q.removedFromPerson != null
+          ? window.picx.putBackInPerson(q.removedFromPerson, ids)
+          : window.picx.putBackInCollection(q.removedFrom!, ids)
+      )
     },
     groupTogether: (ids: number[]) => after(window.picx.groupTogether(ids)),
-    join: (videos: MediaItem[]) => useApp.setState({ editingVideo: videos[0], joining: videos.slice(1) }),
+    join: (videos: MediaItem[]) =>
+      useApp.setState({ editingVideo: videos[0], joining: videos.slice(1) }),
     analyse: (ids: number[]) => void window.picx.analyze({ kind: 'ids', ids }, 'full'),
-    addTo: (albumId: number, ids: number[]) => void window.picx.addToAlbum(albumId, ids).catch((e) => showNote(errorText(e))),
+    addTo: (albumId: number, ids: number[]) =>
+      void window.picx.addToAlbum(albumId, ids).catch((e) => showNote(errorText(e))),
     newAlbum: () => {
       setNewName('')
       setMenu(true)
@@ -100,24 +129,53 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
       const q = useApp.getState().query
       const one = ids.length === 1
       const act = actRef.current
-      const [albums, first, videos] = await Promise.all([window.picx.listAlbums(), one ? window.picx.getMedia(ids[0]) : null, joinableOf(ids)])
+      const [albums, first, videos] = await Promise.all([
+        window.picx.listAlbums(),
+        one ? window.picx.getMedia(ids[0]) : null,
+        joinableOf(ids)
+      ])
       const s = (label: string, run: () => void): MenuAction => ({ label, run })
       await showMenu([
         s('Copy', () => copy(ids)),
         one ? s('Edit', () => void edit(ids[0])) : null,
-        one ? s(`Show in ${FILE_MANAGER === 'file manager' ? 'file manager' : FILE_MANAGER}`, () => void window.picx.revealInFolder(ids[0])) : null,
+        one
+          ? s(
+              `Show in ${FILE_MANAGER === 'file manager' ? 'file manager' : FILE_MANAGER}`,
+              () => void window.picx.revealInFolder(ids[0])
+            )
+          : null,
         'separator',
-        { label: 'Add to album', submenu: [...albums.map((a) => s(a.name, () => act.addTo(a.id, ids))), 'separator', s('New album…', act.newAlbum)] },
+        {
+          label: 'Add to album',
+          submenu: [
+            ...albums.map((a) => s(a.name, () => act.addTo(a.id, ids))),
+            'separator',
+            s('New album…', act.newAlbum)
+          ]
+        },
         q.albumId != null ? s('Remove from album', () => act.removeFromAlbum(ids)) : null,
         q.collectionId != null ? s('Not in this collection', () => act.notInCollection(ids)) : null,
         q.personId != null ? s('Not this person', () => act.notThisPerson(ids)) : null,
-        q.removedFrom != null || q.removedFromPerson != null ? s('Put back', () => act.putBack(ids)) : null,
+        q.removedFrom != null || q.removedFromPerson != null
+          ? s('Put back', () => act.putBack(ids))
+          : null,
         'separator',
         ids.length > 1 ? s('Group together', () => act.groupTogether(ids)) : null,
-        first && first.groupSize > 1 ? s('Review group', () => useApp.getState().reviewGroupOf(first)) : null,
+        first && first.groupSize > 1
+          ? s('Review group', () => useApp.getState().reviewGroupOf(first))
+          : null,
         videos.length > 1 ? s('Join videos', () => act.join(videos)) : null,
         'separator',
-        ...(editEntries.current?.(ids) ?? []).map((e): MenuAction => ({ label: e.label, enabled: !e.disabled, run: e.onClick })),
+        ...(editEntries.current?.(ids) ?? []).map((e): MenuAction => ({
+          label: e.label,
+          enabled: !e.disabled,
+          run: e.onClick,
+          submenu: e.submenu?.map((x): MenuAction => ({
+            label: x.label,
+            enabled: !x.disabled,
+            run: x.onClick
+          }))
+        })),
         s('Analyse selection', () => act.analyse(ids)),
         'separator',
         s('Move to trash', () => setTrashing(ids))
@@ -130,10 +188,38 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || useApp.getState().viewerIndex != null || useApp.getState().editing || useApp.getState().editingVideo) return
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        useApp.getState().viewerIndex != null ||
+        useApp.getState().editing ||
+        useApp.getState().editingVideo
+      )
+        return
       if (isCopyKey(e) && useApp.getState().selection.size) {
         e.preventDefault()
         copy([...useApp.getState().selection])
+      }
+      const review = reviewKeyAction(e.key)
+      if (
+        review &&
+        useApp.getState().selection.size &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        reviewKeyAllowed({
+          key: e.key,
+          targetTag: (e.target as HTMLElement | null)?.tagName ?? '',
+          dialogOpen: !!document.querySelector('dialog[open]')
+        })
+      ) {
+        e.preventDefault()
+        const ids = [...useApp.getState().selection]
+        void ('stars' in review ? rateItems(ids, review.stars) : flagItems(ids, review.flag)).then(
+          showNote,
+          (err) => showNote(errorText(err))
+        )
+        return
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && useApp.getState().selection.size) {
         e.preventDefault()
@@ -142,7 +228,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [copy])
+  }, [copy, showNote])
 
   useEffect(() => {
     if (!menu) return
@@ -191,7 +277,12 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
                   }
                 }}
               >
-                <input autoFocus placeholder="Album name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+                <input
+                  autoFocus
+                  placeholder="Album name"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                />
                 {error && <div className="error">{error}</div>}
               </form>
             )}
@@ -199,11 +290,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
         )}
       </div>
       {albumId != null && (
-        <button
-          onClick={() => act.removeFromAlbum(ids)}
-        >
-          Remove from album
-        </button>
+        <button onClick={() => act.removeFromAlbum(ids)}>Remove from album</button>
       )}
       {collectionId != null && (
         <button
@@ -222,19 +309,21 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
         </button>
       )}
       {(removedFrom != null || removedFromPerson != null) && (
-        <button
-          onClick={() => act.putBack(ids)}
-        >
-          Put back
-        </button>
+        <button onClick={() => act.putBack(ids)}>Put back</button>
       )}
       {ids.length > 1 && (
-        <button onClick={() => act.groupTogether(ids)} title="Put the selected photos in one similar group">
+        <button
+          onClick={() => act.groupTogether(ids)}
+          title="Put the selected photos in one similar group"
+        >
           Group together
         </button>
       )}
       {grouped && (
-        <button onClick={() => useApp.getState().reviewGroupOf(grouped)} title="Review this photo’s group of similar photos">
+        <button
+          onClick={() => useApp.getState().reviewGroupOf(grouped)}
+          title="Review this photo’s group of similar photos"
+        >
           Review group
         </button>
       )}
@@ -244,17 +333,22 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
         </button>
       )}
       {ids.length === 1 && (
-        <button
-          data-testid="edit-selection"
-          onClick={() => void edit(ids[0])}
-        >
+        <button data-testid="edit-selection" onClick={() => void edit(ids[0])}>
           Edit
         </button>
       )}
-      <button onClick={() => copy(ids)} title={`Copy, to paste as files in ${FILE_MANAGER === 'file manager' ? 'your file manager' : FILE_MANAGER} or another app (${navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'}C)`}>
+      <button
+        onClick={() => copy(ids)}
+        title={`Copy, to paste as files in ${FILE_MANAGER === 'file manager' ? 'your file manager' : FILE_MANAGER} or another app (${navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'}C)`}
+      >
         Copy
       </button>
-      <EditActions ids={ids} note={showNote} entries={editEntries} extra={[{ label: 'Analyse selection', onClick: () => act.analyse(ids) }]} />
+      <EditActions
+        ids={ids}
+        note={showNote}
+        entries={editEntries}
+        extra={[{ label: 'Analyse selection', onClick: () => act.analyse(ids) }]}
+      />
       {note && (
         <div className="viewer-note app-note" role="status">
           {note}
@@ -281,5 +375,7 @@ export function SelectionActions(props: { children?: React.ReactNode }): React.J
 async function joinableOf(ids: number[]): Promise<MediaItem[]> {
   if (ids.length < 2 || ids.length > 50 || !(await window.picx.canEditVideo())) return []
   const list = await Promise.all(ids.map((id) => window.picx.getMedia(id)))
-  return list.every((m) => m?.kind === 'video') ? (list as MediaItem[]).sort((a, b) => a.takenAt - b.takenAt) : []
+  return list.every((m) => m?.kind === 'video')
+    ? (list as MediaItem[]).sort((a, b) => a.takenAt - b.takenAt)
+    : []
 }

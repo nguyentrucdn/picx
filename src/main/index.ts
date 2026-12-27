@@ -381,6 +381,7 @@ app.whenReady().then(async () => {
     service,
     analysis,
     {
+      readTextBoxes: async (id) => (textReader ? textReader.readBoxes(id) : null),
       openExternal: async (id) => {
         const m = getById(db, id)
         if (!m) throw new Error(USER_ERRORS.notFound)

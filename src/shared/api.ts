@@ -1,3 +1,4 @@
+import type { Box } from './eraseAreas'
 import type {
   Album,
   AppSettings,
@@ -5,6 +6,8 @@ import type {
   DefaultViewer,
   UserPreset,
   Watermark,
+  BulkUndoEntry,
+  BulkUndoRun,
   QuickInfo,
   QuickState,
   Collection,
@@ -122,6 +125,12 @@ export interface PicxInvokeApi {
   /** The user's own editor presets. */
   listPresets(): Promise<UserPreset[]>
   savePresets(list: UserPreset[]): Promise<UserPreset[]>
+  /** Where the text lines are on a photo (0–1 of it), reading it now if needed; null without the text model. */
+  readTextBoxes(id: number): Promise<Box[] | null>
+  /** Keep this as the bulk change to undo (replacing the last one); an empty list changes nothing. */
+  recordBulkRun(label: string, entries: BulkUndoEntry[]): Promise<void>
+  getBulkRun(): Promise<BulkUndoRun | null>
+  clearBulkRun(): Promise<void>
   /** The user's named watermarks, for exports. */
   listWatermarks(): Promise<Watermark[]>
   /** Keep this list (cleaned); logos no watermark uses are deleted. */
@@ -248,7 +257,8 @@ export interface PicxInvokeApi {
   /** Open a listed model's licence or source page in the browser (only the catalog's own links). */
   openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
   /** The faces on a library photo (its id) or Clipboard picture (`clip-<id>`), for accessories; [] when none or unknown. */
-  findFaces(target: string): Promise<FaceSpot[]>
+  /** strict: an error when the engine can't tell, instead of none. */
+  findFaces(target: string, strict?: boolean): Promise<FaceSpot[]>
   /** Have the erase model fill in what these strokes cover; the patch is then at picx://erase/<target>/<hash>. */
   makeErasure(
     target: string,
@@ -408,6 +418,10 @@ export const INVOKE_METHODS = [
   'shareMedia',
   'listPresets',
   'savePresets',
+  'readTextBoxes',
+  'recordBulkRun',
+  'getBulkRun',
+  'clearBulkRun',
   'listWatermarks',
   'saveWatermarks',
   'chooseWatermarkLogo',

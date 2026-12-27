@@ -19,7 +19,7 @@ const idOf = (n: string): Promise<number> => win.evaluate((nm) => window.picx.qu
 const edits = async (n: string) => win.evaluate((id) => window.picx.getEdits(id).then((e) => e?.params ?? null), await idOf(n))
 const choose = async (label: string): Promise<void> => {
   await win.getByLabel('More', { exact: true }).last().click()
-  await win.locator('.menu').getByText(label).click()
+  await win.locator('.menu').getByText(label, { exact: true }).click()
 }
 
 async function launch(): Promise<void> {

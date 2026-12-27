@@ -285,6 +285,18 @@ export interface UserPreset {
 
 export type WatermarkPlace = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'centre'
 
+/** A photo's edits before the last bulk change (null: none), and the edit version that change saved. */
+export interface BulkUndoEntry {
+  mediaId: number
+  params: EditParams | null
+  versionAfter: number
+}
+export interface BulkUndoRun {
+  label: string
+  madeAt: number
+  entries: BulkUndoEntry[]
+}
+
 /** A mark stamped on exported photos (never on the library's). */
 export interface Watermark {
   name: string

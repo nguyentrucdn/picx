@@ -23,6 +23,7 @@ import {
 import { excludeFromPerson, listPeople, mergePeople, namePerson, putBackInPerson, setFindPeople, setPersonHidden } from './library/people'
 import { revertEdits } from './library/edits'
 import { listPresets, savePresets } from './library/presets'
+import { clearBulkRun, getBulkRun, recordBulkRun } from './library/bulkUndo'
 import { getExportWatermark, importLogo, listWatermarks, saveWatermarks, setExportWatermark } from './library/watermarks'
 import type { LibraryService } from './libraryService'
 import { EXPORT_EXT, exportRequest, exportTargetPath, writeExport } from './export'
@@ -280,6 +281,9 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     },
     listPresets: () => listPresets(db),
     savePresets: (list) => savePresets(db, list),
+    recordBulkRun: (label, entries) => recordBulkRun(db, label, entries),
+    getBulkRun: () => getBulkRun(db),
+    clearBulkRun: () => clearBulkRun(db),
     listWatermarks: () => listWatermarks(db),
     saveWatermarks: (list) => saveWatermarks(db, list, join(svc.userData, 'watermarks')),
     chooseWatermarkLogo: async () => {

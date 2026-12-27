@@ -131,9 +131,14 @@ export async function renderToJpeg(
   p: EditParams,
   maxSide: number,
   target: string | null = null,
-  quality = 0.9
+  quality = 0.9,
+  /** Fail instead of saving without an AI result the edits need (bulk changes). */
+  strict = false
 ): Promise<Uint8Array> {
   const styled = await loadStyled(target, p.style)
+  // built-in styles need no AI picture (null); an AI style that couldn't be made is a failure
+  if (strict && styled && !('image' in styled))
+    throw new Error('PICX_AI_FAILED: The style couldn’t be made.')
   const out = outputSize(source.width, source.height, p)
   const s = Math.min(1, maxSide / Math.max(out.w, out.h))
   const canvas = new OffscreenCanvas(1, 1)
@@ -142,7 +147,7 @@ export async function renderToJpeg(
   try {
     r.setSource(source, source.width, source.height)
     if (styled && 'image' in styled) r.setStyled(styled.image)
-    free = await prepareAi(r, target, p)
+    free = await prepareAi(r, target, p, strict)
     const w = Math.max(1, Math.round(out.w * s))
     const h = Math.max(1, Math.round(out.h * s))
     r.render(p, w, h)

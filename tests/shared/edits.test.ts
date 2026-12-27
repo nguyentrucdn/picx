@@ -8,6 +8,7 @@ import {
   isIdentity,
   lookOf,
   mirrorEdits,
+  flipVEdits,
   normalizeEdits,
   outputSize,
   sameLook,
@@ -565,5 +566,16 @@ describe('project 3 fields', () => {
     expect(p.areas[0].adjust).toEqual({ smooth: 100, exposure: 3, contrast: -100 })
     expect(p.areas[1].adjust).toEqual({ smooth: 0 })
     expect(normalizeEdits({}).restore).toBe(0)
+  })
+})
+
+describe('flipVEdits', () => {
+  test('mirrors top to bottom, and twice is no change', () => {
+    const p = { ...DEFAULT_EDITS, crop: { x: 0.1, y: 0.2, w: 0.5, h: 0.3 }, straighten: 4, perspV: 10, perspH: 5 }
+    const f = flipVEdits(p)
+    expect(f.flipV).toBe(true)
+    expect(f.crop).toEqual({ x: 0.1, y: 0.5, w: 0.5, h: 0.3 })
+    expect([f.straighten, f.perspV, f.perspH]).toEqual([-4, -10, 5])
+    expect(flipVEdits(f)).toEqual(p)
   })
 })

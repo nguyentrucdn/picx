@@ -34,7 +34,11 @@ const entry = {
 }
 
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-async function setup(withModel = true, words: Record<string, string> = {}) {
+async function setup(
+  withModel = true,
+  words: Record<string, string> = {},
+  boxes: Record<string, number[][]> = {}
+) {
   const root = await mkdtemp(join(tmpdir(), 'picx-text-'))
   await mkdir(join(root, 'bundled'))
   await writeFile(
@@ -74,7 +78,12 @@ async function setup(withModel = true, words: Record<string, string> = {}) {
         calls.push({ method, ...p })
         const w = words[String(p.photo)]
         if (w === 'BROKEN') throw new Error('cannot identify image file')
-        return { text: w ?? '' }
+        const lines = (boxes[String(p.photo)] ?? []).map((box) => ({
+          text: w ?? '',
+          score: 0.9,
+          box
+        }))
+        return { text: w ?? '', lines }
       }
     },
     source: async (id) => `/files/${id}.jpg`,
@@ -115,5 +124,53 @@ describe('TextReader', () => {
     reader.kick()
     await finished()
     expect(calls).toEqual([])
+  })
+
+  test('boxes are stored with the text', async () => {
+    const { db, reader, a, finished } = await setup(
+      true,
+      { '/files/1.jpg': 'Hello' },
+      { '/files/1.jpg': [[0.1, 0.8, 0.3, 0.05]] }
+    )
+    reader.kick()
+    await finished()
+    const row = db.prepare('SELECT boxes FROM photo_text WHERE media_id = ?').get(a) as {
+      boxes: string
+    }
+    expect(JSON.parse(row.boxes)).toEqual([{ x: 0.1, y: 0.8, w: 0.3, h: 0.05 }])
+  })
+
+  test('readBoxes reads a photo read before boxes were kept, once', async () => {
+    const { db, reader, calls, a } = await setup(
+      true,
+      { '/files/1.jpg': 'Hello' },
+      { '/files/1.jpg': [[0.1, 0.8, 0.3, 0.05]] }
+    )
+    db.prepare(
+      "INSERT INTO photo_text (media_id, content_hash, text, read_at) VALUES (?, 'ha', 'hello', 1)"
+    ).run(a)
+    expect(await reader.readBoxes(a)).toEqual([{ x: 0.1, y: 0.8, w: 0.3, h: 0.05 }])
+    expect(calls).toHaveLength(1)
+    expect(await reader.readBoxes(a)).toEqual([{ x: 0.1, y: 0.8, w: 0.3, h: 0.05 }])
+    expect(calls).toHaveLength(1)
+  })
+
+  test('readBoxes reads an unread photo at once; nothing found is an empty list', async () => {
+    const { reader, calls, b } = await setup(true)
+    expect(await reader.readBoxes(b)).toEqual([])
+    expect(calls).toHaveLength(1)
+  })
+
+  test('readBoxes is null without the text model', async () => {
+    const { reader, a } = await setup(false)
+    expect(await reader.readBoxes(a)).toBeNull()
+  })
+
+  test('readBoxes: a photo the reader fails on is not taken for one without text', async () => {
+    const { db, reader, a } = await setup(true, { '/files/1.jpg': 'BROKEN' })
+    expect(await reader.readBoxes(a)).toBeNull()
+    expect(db.prepare('SELECT count(*) AS n FROM photo_text WHERE media_id = ?').get(a)).toEqual({
+      n: 0
+    })
   })
 })

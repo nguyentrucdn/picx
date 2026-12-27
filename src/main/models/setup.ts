@@ -24,7 +24,7 @@ export interface ModelsSetup {
     modelUsage(id: string): Promise<number>
     pickStylePicture(): Promise<string | null>
     openModelLink(id: string, which: 'licence' | 'source'): Promise<void>
-    findFaces(target: string): Promise<FaceSpot[]>
+    findFaces(target: string, strict?: boolean): Promise<FaceSpot[]>
     makeErasure(
       target: string,
       strokes: Stroke[]
@@ -106,7 +106,7 @@ export function setupModels(opts: {
       addModel: (id) => store.add(id),
       removeModel: (id) => store.remove(id),
       modelUsage: async (id) => store.usage(opts.db, id),
-      findFaces: (target) => findFaces(target, opts),
+      findFaces: (target, strict) => findFaces(target, opts, strict === true),
       makeErasure: async (target, strokes) => {
         // checked like a stored edit: at most 50 strokes, each well formed
         const clean = normalizeEdits({ erasures: [{ id: 'x', strokes }] }).erasures[0]?.strokes

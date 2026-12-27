@@ -71,4 +71,17 @@ describe('findFaces', () => {
     const many = { faces: Array.from({ length: 12 }, () => face) }
     expect(await findFaces('1', { ...ok, engine: { call: async () => many } })).toHaveLength(8)
   })
+
+  test('strict: an engine error or a missing photo is an error, not "no faces"', async () => {
+    const ok = { engine: { call: async () => ({ faces: [] }) }, source: async () => '/p.jpg' }
+    expect(await findFaces('1', ok, true)).toEqual([])
+    await expect(
+      findFaces(
+        '1',
+        { ...ok, engine: { call: async () => Promise.reject(new Error('engine exited')) } },
+        true
+      )
+    ).rejects.toThrow()
+    await expect(findFaces('1', { ...ok, source: async () => null }, true)).rejects.toThrow()
+  })
 })

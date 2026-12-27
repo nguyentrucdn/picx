@@ -11,7 +11,9 @@ const SAVE_PREVIEW_MAX = 2048
  */
 export async function applyQuickEdit(
   item: MediaItem,
-  change: (p: EditParams) => EditParams
+  change: (p: EditParams) => EditParams,
+  /** Fail rather than save without an AI result the edits need (bulk changes). */
+  strict = false
 ): Promise<number> {
   const saved = await window.picx.getEdits(item.id)
   const next = change(saved ? normalizeEdits(saved.params) : DEFAULT_EDITS)
@@ -21,7 +23,7 @@ export async function applyQuickEdit(
   )
   let jpeg: Uint8Array
   try {
-    jpeg = await renderToJpeg(source, next, SAVE_PREVIEW_MAX, String(item.id))
+    jpeg = await renderToJpeg(source, next, SAVE_PREVIEW_MAX, String(item.id), 0.9, strict)
   } finally {
     source.close()
   }

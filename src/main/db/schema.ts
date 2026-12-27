@@ -284,5 +284,18 @@ export const migrations: Migration[] = [
     text TEXT NOT NULL,
     read_at INTEGER NOT NULL
   );
+  `,
+  // Bulk undo: each photo's edits before the last bulk change (params NULL: it had none), and the edit version that
+  // change saved (a photo edited since is left alone). One run is kept. photo_text.boxes: where the text lines are,
+  // JSON [{x, y, w, h}] in 0–1 of the photo; NULL when read before boxes were kept.
+  `
+  CREATE TABLE bulk_undo (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    params TEXT,
+    version_after INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    made_at INTEGER NOT NULL
+  );
+  ALTER TABLE photo_text ADD COLUMN boxes TEXT;
   `
 ]

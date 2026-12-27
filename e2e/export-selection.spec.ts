@@ -23,7 +23,7 @@ const tile = (n: string): ReturnType<Page['locator']> =>
   win.locator(`[data-testid="tile"][title="${n}"]`)
 const choose = async (label: string): Promise<void> => {
   await win.getByLabel('More', { exact: true }).last().click()
-  await win.locator('.menu').getByText(label).click()
+  await win.locator('.menu').getByText(label, { exact: true }).click()
 }
 const idOf = (n: string): Promise<number> =>
   win.evaluate(

@@ -951,6 +951,18 @@ export function mirrorEdits(p: EditParams): EditParams {
   }
 }
 
+/** The same edits flipped top to bottom (as seen): the crop, straighten and vertical perspective follow. */
+export function flipVEdits(p: EditParams): EditParams {
+  const c = p.crop
+  return {
+    ...p,
+    flipV: !p.flipV,
+    straighten: p.straighten ? -p.straighten : 0,
+    perspV: p.perspV ? -p.perspV : 0,
+    crop: c && roundCrop({ ...c, y: 1 - c.y - c.h })
+  }
+}
+
 /** Round away floating-point noise so repeated turns and mirrors never drift. */
 const roundCrop = (c: CropRect): CropRect => {
   const r = (n: number): number => Math.round(n * 1e9) / 1e9

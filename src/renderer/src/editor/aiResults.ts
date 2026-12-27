@@ -168,7 +168,9 @@ export async function loadReplacePhoto(media: number): Promise<AiLoad> {
 export async function prepareAi(
   r: EditRenderer,
   target: string | null,
-  p: EditParams
+  p: EditParams,
+  /** Throw when an AI result these edits need can't be made (for bulk changes, which must not save without it). */
+  strict = false
 ): Promise<() => void> {
   const [masks, erased, colour, depth, sharp, photos, faces] = await Promise.all([
     loadMasks(target, p),
@@ -179,6 +181,19 @@ export async function prepareAi(
     Promise.all(replacePhotosOf(p).map(async (m) => [m, await loadReplacePhoto(m)] as const)),
     p.restore > 0 ? loadRestored(target) : null
   ])
+  if (strict) {
+    const failed = ([colour, depth, sharp, faces] as (AiLoad | { missing: string } | null)[]).find(
+      (x) => x && !('image' in x)
+    )
+    const why = failed && ('error' in failed ? failed.error : 'missing' in failed ? `Needs ${failed.missing}` : '')
+    if (why || erased.size < p.erasures.length) {
+      for (const img of masks.values()) img.close()
+      for (const x of erased.values()) x.image.close()
+      for (const x of [colour, depth, sharp, faces]) if (x && 'image' in x) x.image.close()
+      for (const [, img] of photos) if ('image' in img) img.image.close()
+      throw new Error(`PICX_AI_FAILED: ${why || 'An erased area couldn’t be filled.'}`)
+    }
+  }
   for (const [area, img] of masks) r.setAreaMask(area, img)
   for (const [e, patch] of erased) r.setErasure(e, patch)
   if (colour && 'image' in colour) r.setColorized(colour.image)
