@@ -225,6 +225,14 @@ button.primary.danger-bg:hover { background: var(--danger); }
 .export-dialog { min-width: 360px; }
 .export-dialog .field { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-size: 13px; color: var(--text-2); }
 .export-dialog .field select, .export-dialog .field input { margin-left: auto; }
+.watermark-list { list-style: none; padding: 0; margin: 8px 0; }
+.watermark-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.watermark-list li span { flex: 1; }
+.watermark-form { max-width: 420px; }
+.watermark-form .field { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 13px; color: var(--text-2); }
+.watermark-form .field select, .watermark-form .field input, .watermark-form .field button { margin-left: auto; }
+.watermark-preview { display: flex; gap: 12px; align-items: flex-end; margin: 12px 0; }
+.watermark-preview canvas { border-radius: 4px; }
 .export-dialog .dest { margin-left: auto; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .export-dialog .note { color: var(--text-2); font-size: 12px; }
 

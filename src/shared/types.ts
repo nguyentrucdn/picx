@@ -283,6 +283,37 @@ export interface UserPreset {
   look: Look
 }
 
+export type WatermarkPlace = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'centre'
+
+/** A mark stamped on exported photos (never on the library's). */
+export interface Watermark {
+  name: string
+  kind: 'text' | 'logo'
+  text: string
+  /** sha256 of the logo, kept as <userData>/watermarks/<sha256>.png; kind 'logo'. */
+  logo: string | null
+  place: WatermarkPlace
+  /** The mark's width, as a share (%) of the photo's width: 2–80. */
+  size: number
+  /** Its gap to the edges, as a share (%) of the photo's shorter side: 0–20. */
+  margin: number
+  /** 5–100. */
+  opacity: number
+  /** A text mark's colour; it gets a soft shadow in the other. */
+  colour: 'white' | 'black'
+}
+
+export const DEFAULT_WATERMARK: Omit<Watermark, 'name'> = {
+  kind: 'text',
+  text: '',
+  logo: null,
+  place: 'bottom-right',
+  size: 20,
+  margin: 3,
+  opacity: 60,
+  colour: 'white'
+}
+
 /** Sync to phone: new photos and videos in the chosen folders go to the user's iPhone. */
 export interface PhoneSyncState {
   on: boolean

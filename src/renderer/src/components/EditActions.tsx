@@ -1,6 +1,8 @@
 import { useRef, useState, type MutableRefObject } from 'react'
+import type { MediaDetail, MediaItem } from '@shared/types'
 import { lookOf } from '@shared/edits'
 import { batchEdit, copiedLook, copyLook, editable, type BatchEdit } from '../editor/batch'
+import { ExportDialog } from '../editor/ExportDialog'
 import { errorText } from '../store'
 import { Confirm } from './Confirm'
 import { MoreMenu, type MenuEntry } from './MoreMenu'
@@ -18,6 +20,27 @@ export function EditActions(props: {
   const [ask, setAsk] = useState<{ what: BatchEdit; ids: number[]; edited: number } | null>(null)
   const [running, setRunning] = useState<{ done: number; total: number } | null>(null)
   const stop = useRef(false)
+  const [exporting, setExporting] = useState<{ items: MediaItem[]; leftOut: string | null } | null>(
+    null
+  )
+
+  const startExport = async (chosen: number[]): Promise<void> => {
+    const { ids } = await editable(chosen)
+    if (!ids.length) return props.note('Only photos can be exported this way.')
+    const all = await Promise.all(chosen.map((id) => window.picx.getMedia(id)))
+    const items: MediaItem[] = all.filter((m): m is MediaDetail => !!m && ids.includes(m.id))
+    const videos = all.filter((m) => m?.kind === 'video').length
+    const others = chosen.length - items.length - videos
+    const leftOut = [
+      videos ? `${videos} ${videos === 1 ? 'video is' : 'videos are'} left out` : null,
+      others
+        ? `${others} ${others === 1 ? 'photo isn’t' : 'photos aren’t'} ready yet and ${others === 1 ? 'is' : 'are'} left out`
+        : null
+    ]
+      .filter(Boolean)
+      .join('; ')
+    setExporting({ items, leftOut: leftOut ? `${leftOut}.` : null })
+  }
 
   const run = async (ids: number[], what: BatchEdit): Promise<void> => {
     setAsk(null)
@@ -27,7 +50,11 @@ export function EditActions(props: {
       return !stop.current
     })
     setRunning(null)
-    props.note(r.failed ? `${r.failed} ${s(r.failed)} couldn’t be changed.` : `${r.done} ${s(r.done)} changed.`)
+    props.note(
+      r.failed
+        ? `${r.failed} ${s(r.failed)} couldn’t be changed.`
+        : `${r.done} ${s(r.done)} changed.`
+    )
   }
   const start = async (chosen: number[], what: BatchEdit): Promise<void> => {
     const { ids, edited } = await editable(chosen)
@@ -59,7 +86,8 @@ export function EditActions(props: {
         if (look) void start(ids, { kind: 'paste', look })
       }
     },
-    { label: 'Remove edits', onClick: () => void start(ids, { kind: 'remove' }) }
+    { label: 'Remove edits', onClick: () => void start(ids, { kind: 'remove' }) },
+    { label: 'Export…', onClick: () => void startExport(ids) }
   ]
   if (props.entries) props.entries.current = entries
 
@@ -68,7 +96,11 @@ export function EditActions(props: {
       <MoreMenu items={() => [...entries(props.ids), ...(props.extra ?? [])]} />
       {ask && (
         <Confirm
-          title={ask.what.kind === 'remove' ? `Remove the edits from ${ask.edited} ${s(ask.edited)}?` : `Change ${ask.ids.length} ${s(ask.ids.length)}?`}
+          title={
+            ask.what.kind === 'remove'
+              ? `Remove the edits from ${ask.edited} ${s(ask.edited)}?`
+              : `Change ${ask.ids.length} ${s(ask.ids.length)}?`
+          }
           confirmLabel={ask.what.kind === 'remove' ? 'Remove edits' : 'Change'}
           danger={ask.what.kind === 'remove'}
           onCancel={() => setAsk(null)}
@@ -81,8 +113,20 @@ export function EditActions(props: {
           </p>
         </Confirm>
       )}
+      {exporting && (
+        <ExportDialog
+          items={exporting.items}
+          leftOut={exporting.leftOut}
+          onClose={() => setExporting(null)}
+        />
+      )}
       {running && (
-        <Confirm title="Changing photos…" confirmLabel="Stop" onConfirm={() => (stop.current = true)} onCancel={() => (stop.current = true)}>
+        <Confirm
+          title="Changing photos…"
+          confirmLabel="Stop"
+          onConfirm={() => (stop.current = true)}
+          onCancel={() => (stop.current = true)}
+        >
           <p data-testid="batch-progress">
             {running.done + 1} of {running.total}
           </p>

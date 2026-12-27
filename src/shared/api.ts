@@ -4,6 +4,7 @@ import type {
   ClipItem,
   DefaultViewer,
   UserPreset,
+  Watermark,
   QuickInfo,
   QuickState,
   Collection,
@@ -121,6 +122,15 @@ export interface PicxInvokeApi {
   /** The user's own editor presets. */
   listPresets(): Promise<UserPreset[]>
   savePresets(list: UserPreset[]): Promise<UserPreset[]>
+  /** The user's named watermarks, for exports. */
+  listWatermarks(): Promise<Watermark[]>
+  /** Keep this list (cleaned); logos no watermark uses are deleted. */
+  saveWatermarks(list: Watermark[]): Promise<Watermark[]>
+  /** Pick a picture to be a watermark's logo; its sha256, or null when cancelled. */
+  chooseWatermarkLogo(): Promise<string | null>
+  /** The watermark last chosen for export (null: none, or it no longer exists). */
+  getExportWatermark(): Promise<string | null>
+  setExportWatermark(name: string | null): Promise<void>
   /** Whether videos can be trimmed, rotated and muted here. */
   canEditVideo(): Promise<boolean>
   /** Save an edited video as a new file beside the (first) original; null when cancelled. Progress arrives through onVideoProgress. */
@@ -398,6 +408,11 @@ export const INVOKE_METHODS = [
   'shareMedia',
   'listPresets',
   'savePresets',
+  'listWatermarks',
+  'saveWatermarks',
+  'chooseWatermarkLogo',
+  'getExportWatermark',
+  'setExportWatermark',
   'canEditVideo',
   'saveVideo',
   'chooseMusic',

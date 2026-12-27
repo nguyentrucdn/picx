@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { statSync } from 'fs'
-import { basename, dirname, extname } from 'path'
+import { basename, dirname, extname, join } from 'path'
 import type { ProbeTokens } from './mediaUrl'
 import { channel, USER_ERRORS, type InvokeMethod, type PicxInvokeApi } from '@shared/api'
 import type { AppSettings } from '@shared/types'
@@ -23,6 +23,7 @@ import {
 import { excludeFromPerson, listPeople, mergePeople, namePerson, putBackInPerson, setFindPeople, setPersonHidden } from './library/people'
 import { revertEdits } from './library/edits'
 import { listPresets, savePresets } from './library/presets'
+import { getExportWatermark, importLogo, listWatermarks, saveWatermarks, setExportWatermark } from './library/watermarks'
 import type { LibraryService } from './libraryService'
 import { EXPORT_EXT, exportRequest, exportTargetPath, writeExport } from './export'
 import { editStateFor, saveEditsAndDerivatives } from './paths'
@@ -279,6 +280,20 @@ export function registerIpc(svc: LibraryService, analysis: AnalysisService, extr
     },
     listPresets: () => listPresets(db),
     savePresets: (list) => savePresets(db, list),
+    listWatermarks: () => listWatermarks(db),
+    saveWatermarks: (list) => saveWatermarks(db, list, join(svc.userData, 'watermarks')),
+    chooseWatermarkLogo: async () => {
+      const win = BrowserWindow.getFocusedWindow()
+      const opts = {
+        properties: ['openFile'] as 'openFile'[],
+        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+      }
+      const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      if (r.canceled || !r.filePaths[0]) return null
+      return importLogo(r.filePaths[0], join(svc.userData, 'watermarks'))
+    },
+    getExportWatermark: () => getExportWatermark(db),
+    setExportWatermark: (name) => setExportWatermark(db, name),
     chooseExportFolder: async () => {
       const win = BrowserWindow.getFocusedWindow()
       const opts = { properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] }

@@ -3,6 +3,7 @@ import { withMarks } from './marks'
 import { EditRenderer } from './renderer'
 import { loadStyled, styleTarget } from './styled'
 import { prepareAi } from './aiResults'
+import { maxSideFor, type ExportSize } from './exportSize'
 
 export interface FullResRender {
   bytes: Uint8Array
@@ -18,13 +19,15 @@ const HARD_LIMIT = 16384
 
 /**
  * Render `id`'s full-resolution source (or the picture at a picx:// URL) with `params` to PNG bytes. `maxSide` is the chosen size
- * (null = original); `gpuLimit` overrides the graphics limit (tests).
+ * (null = original; or an ExportSize); `gpuLimit` overrides the graphics limit (tests); `stamp` draws on the finished
+ * picture before it is encoded (a watermark).
  */
 export async function renderFullRes(
   id: number | string,
   params: EditParams,
-  maxSide: number | null,
-  gpuLimit?: number
+  maxSide: number | ExportSize,
+  gpuLimit?: number,
+  stamp?: (ctx: OffscreenCanvasRenderingContext2D, width: number, height: number) => void
 ): Promise<FullResRender> {
   const img = new Image()
   img.crossOrigin = 'anonymous'
@@ -48,7 +51,8 @@ export async function renderFullRes(
     })
     // Output size at true full resolution, then capped by the chosen size and the graphics limit.
     const full = outputSize(nw, nh, params)
-    const wanted = maxSide ? Math.min(1, maxSide / Math.max(full.w, full.h)) : 1
+    const side = typeof maxSide === 'number' ? maxSide : maxSideFor(maxSide, full.w, full.h)
+    const wanted = side ? Math.min(1, side / Math.max(full.w, full.h)) : 1
     // never beyond the limit, nor beyond the (possibly reduced) source resolution
     const capped = Math.min(wanted, limit / Math.max(full.w, full.h), ss)
     const width = Math.max(1, Math.round(full.w * capped))
@@ -67,9 +71,16 @@ export async function renderFullRes(
       if (styled && 'image' in styled) styled.image.close()
       free()
     }
-    const blob = await (
-      await withMarks(canvas, params, sw, sh)
-    ).convertToBlob({ type: 'image/png' })
+    let marked = await withMarks(canvas, params, sw, sh)
+    if (stamp) {
+      // The rendered canvas is WebGL's (no 2-D context): stamp on a copy.
+      const out = new OffscreenCanvas(marked.width, marked.height)
+      const ctx = out.getContext('2d')!
+      ctx.drawImage(marked, 0, 0)
+      stamp(ctx, out.width, out.height)
+      marked = out
+    }
+    const blob = await marked.convertToBlob({ type: 'image/png' })
     return {
       bytes: new Uint8Array(await blob.arrayBuffer()),
       width,

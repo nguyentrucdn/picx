@@ -4,6 +4,7 @@ import { Confirm } from './Confirm'
 import { DefaultViewerSettings } from './DefaultViewerSettings'
 import { ModelsSettings } from './ModelsSettings'
 import { UpdateActions, updateText, useUpdateStatus } from './UpdateBanner'
+import { WatermarksSettings } from './WatermarksSettings'
 
 function size(n: number): string {
   if (n < 1024 ** 2) return `${Math.round(n / 1024)} KB`
@@ -11,10 +12,21 @@ function size(n: number): string {
   return `${(n / 1024 ** 3).toFixed(2)} GB`
 }
 
-export function Toggle(props: { label: string; checked: boolean; onChange(v: boolean): void; testId: string; hint?: string }): React.JSX.Element {
+export function Toggle(props: {
+  label: string
+  checked: boolean
+  onChange(v: boolean): void
+  testId: string
+  hint?: string
+}): React.JSX.Element {
   return (
     <label className="setting">
-      <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} data-testid={props.testId} />
+      <input
+        type="checkbox"
+        checked={props.checked}
+        onChange={(e) => props.onChange(e.target.checked)}
+        data-testid={props.testId}
+      />
       <span>
         {props.label}
         {props.hint && <small>{props.hint}</small>}
@@ -81,7 +93,10 @@ export function SettingsView(): React.JSX.Element {
           <DefaultViewerSettings />
           <section>
             <h2>Privacy</h2>
-            <p className="muted">picx sends no usage data. Your photos and everything derived from them stay on this computer.</p>
+            <p className="muted">
+              picx sends no usage data. Your photos and everything derived from them stay on this
+              computer.
+            </p>
             <Toggle
               label="Save crash reports on this computer"
               hint="Kept locally so you can attach them to a bug report. Takes effect after restarting picx."
@@ -116,8 +131,9 @@ export function SettingsView(): React.JSX.Element {
           <section>
             <h2>Storage</h2>
             <p className="muted" data-testid="cache-usage">
-              Thumbnails and previews use {usage ? `${size(usage.bytes)} (${usage.files.toLocaleString()} files)` : '…'}. They are
-              rebuilt automatically when needed.
+              Thumbnails and previews use{' '}
+              {usage ? `${size(usage.bytes)} (${usage.files.toLocaleString()} files)` : '…'}. They
+              are rebuilt automatically when needed.
             </p>
             <div className="row-actions">
               <button
@@ -132,7 +148,11 @@ export function SettingsView(): React.JSX.Element {
               >
                 {cleaning ? 'Cleaning…' : 'Clean up cache'}
               </button>
-              {cleaned && <span className="muted" data-testid="cleaned">{cleaned}</span>}
+              {cleaned && (
+                <span className="muted" data-testid="cleaned">
+                  {cleaned}
+                </span>
+              )}
             </div>
           </section>
           <section>
@@ -148,15 +168,23 @@ export function SettingsView(): React.JSX.Element {
               Remove missing items
             </button>
           </section>
+          <WatermarksSettings />
           {stopPeople && (
             <Confirm
               title="Stop finding people?"
               confirmLabel="Yes, keep them"
-              other={{ label: 'No, erase', danger: true, onClick: () => void findPeople(false, true) }}
+              other={{
+                label: 'No, erase',
+                danger: true,
+                onClick: () => void findPeople(false, true)
+              }}
               onCancel={() => setStopPeople(false)}
               onConfirm={() => void findPeople(false)}
             >
-              <p>Keep names and corrections? If not, picx erases everything it knows about faces. Your photos stay as they are.</p>
+              <p>
+                Keep names and corrections? If not, picx erases everything it knows about faces.
+                Your photos stay as they are.
+              </p>
             </Confirm>
           )}
           {confirmMissing && (

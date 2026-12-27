@@ -1,37 +1,59 @@
 import { useEffect, useRef, useState } from 'react'
-import type { EditParams } from '@shared/edits'
-import type { ExportFormat, MediaItem } from '@shared/types'
+import { DEFAULT_EDITS, normalizeEdits, type EditParams } from '@shared/edits'
+import type { ExportFormat, MediaItem, Watermark } from '@shared/types'
 import { errorText } from '../store'
-import { renderFullRes } from './exportImage'
-import { enlargeScale } from './enlarge'
+import { exportOne, manyNotesText, NOTE_TEXT, type ExportNote } from './exportOne'
+import { loadWatermarkLogo } from './watermark'
 import { useStyleModels } from './useStyleModels'
 import { sizeText } from './aiParts'
 
 const SIZES: { label: string; value: number | null }[] = [
   { label: 'Original', value: null },
   { label: 'Long edge 4096 px', value: 4096 },
-  { label: 'Long edge 2048 px', value: 2048 }
+  { label: 'Long edge 2048 px', value: 2048 },
+  { label: 'Long edge 1600 px', value: 1600 }
 ]
 const DEFAULT_QUALITY: Record<ExportFormat, number> = { jpeg: 92, png: 100, webp: 90 }
 
+type Done =
+  | { many: false; path: string; note: string | null }
+  | {
+      many: true
+      count: number
+      failed: number
+      error: string | null
+      notes: string[]
+      path: string | null
+    }
+
 export function ExportDialog(props: {
-  item: MediaItem
-  params: EditParams
-  /** Width ÷ height of the finished picture. */
-  aspect: number
+  /** The photos to export; one in the editor. */
+  items: MediaItem[]
+  /** The editor's edits (unsaved ones included); otherwise each photo's saved edits. */
+  params?: EditParams
+  /** Width ÷ height of the finished picture, when there is one photo. */
+  aspect?: number
+  /** What was left out of the selection, said as a sentence ("1 video is left out"). */
+  leftOut?: string | null
   onClose(): void
 }): React.JSX.Element {
+  const aspect = props.aspect ?? 1
+  const many = props.items.length > 1
+  /** The finished picture's shape is known (the editor's): only then can a height be typed. */
+  const shaped = !many && props.aspect != null
   const ref = useRef<HTMLDialogElement>(null)
   const [format, setFormat] = useState<ExportFormat>('jpeg')
   const [size, setSize] = useState<number | null>(null)
   /** "Exact…": the width the user typed; the height follows the picture's shape. */
   const [exact, setExact] = useState<{ w: number } | null>(null)
-  const exactH = exact ? Math.max(1, Math.round(exact.w / props.aspect)) : 0
+  const exactH = exact ? Math.max(1, Math.round(exact.w / aspect)) : 0
   const [quality, setQuality] = useState(DEFAULT_QUALITY.jpeg)
   const [dir, setDir] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<{ path: string; note: string | null } | null>(null)
+  const [done, setDone] = useState<Done | null>(null)
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const stop = useRef(false)
   const [enlarge, setEnlarge] = useState<1 | 2 | 4>(1)
   const models = useStyleModels()
   const bigModel =
@@ -41,38 +63,74 @@ export function ExportDialog(props: {
     models.find((m) => m.listed && m.supported && m.entry.use === 'upscale') ??
     null
   const canEnlarge = bigModel?.state.kind === 'ready'
+  const [marks, setMarks] = useState<Watermark[]>([])
+  const [mark, setMark] = useState<string>('')
 
   useEffect(() => {
     ref.current?.showModal()
+    let alive = true
+    void Promise.all([window.picx.listWatermarks(), window.picx.getExportWatermark()]).then(
+      ([l, chosen]) => {
+        if (!alive) return
+        setMarks(l)
+        setMark(chosen ?? '')
+      }
+    )
+    return () => {
+      alive = false
+    }
   }, [])
 
   const run = async (): Promise<void> => {
     setBusy(true)
     setError(null)
+    stop.current = false
+    const watermark = marks.find((w) => w.name === mark) ?? null
+    void window.picx.setExportWatermark(watermark?.name ?? null)
+    const logo = watermark ? await loadWatermarkLogo(watermark) : null
+    const opts = {
+      format,
+      quality,
+      size: exact ? { width: exact.w } : size ? { longEdge: size } : null,
+      enlarge: canEnlarge ? enlarge : 1,
+      dir,
+      watermark
+    } as const
+    const paramsOf = async (item: MediaItem): Promise<EditParams> =>
+      props.params ?? normalizeEdits((await window.picx.getEdits(item.id))?.params ?? DEFAULT_EDITS)
     try {
-      const r = await renderFullRes(
-        props.item.id,
-        props.params,
-        exact ? Math.max(exact.w, exactH) : size
-      )
-      let bytes = r.bytes
-      let note = r.downscaled
-        ? `Exported at ${r.limit} px — the largest size this computer’s graphics can process.`
-        : null
-      if (canEnlarge && enlarge > 1) {
-        const k = enlargeScale(r.width, r.height, enlarge)
-        if (k.scale > 1) bytes = await window.picx.enlargeImage(r.bytes, k.scale as 2 | 4)
-        if (k.capped)
-          note =
-            k.scale > 1
-              ? `Enlarged as much as fits (${k.scale}×).`
-              : 'This photo is too big to enlarge.'
+      if (!many) {
+        const item = props.items[0]
+        const out = await exportOne(item, await paramsOf(item), opts, logo)
+        setDone({
+          many: false,
+          path: out.path,
+          note: out.notes.map((n) => NOTE_TEXT[n]).join(' ') || null
+        })
+        return
       }
-      const out = await window.picx.exportImage(props.item.id, bytes, { format, quality, dir })
-      setDone({ path: out.path, note })
+      // One after another; a photo that fails is counted and the rest go on.
+      const r = { count: 0, failed: 0, error: null as string | null, path: null as string | null }
+      const counts: Partial<Record<ExportNote, number>> = {}
+      for (const [i, item] of props.items.entries()) {
+        if (stop.current) break
+        setProgress({ done: i, total: props.items.length })
+        try {
+          const out = await exportOne(item, await paramsOf(item), opts, logo)
+          r.count++
+          r.path = out.path
+          for (const n of new Set(out.notes)) counts[n] = (counts[n] ?? 0) + 1
+        } catch (err) {
+          r.failed++
+          r.error ??= errorText(err)
+        }
+      }
+      setDone({ many: true, ...r, notes: manyNotesText(counts) })
     } catch (err) {
       setError(errorText(err))
     } finally {
+      logo?.close()
+      setProgress(null)
       setBusy(false)
     }
   }
@@ -84,8 +142,43 @@ export function ExportDialog(props: {
       onCancel={(e) => (busy ? e.preventDefault() : props.onClose())}
       data-testid="export-dialog"
     >
-      <h3 style={{ margin: 0 }}>Export photo</h3>
-      {done ? (
+      <h3 style={{ margin: 0 }}>{many ? `Export ${props.items.length} photos` : 'Export photo'}</h3>
+      {props.leftOut && !done && <p className="muted">{props.leftOut}</p>}
+      {done?.many ? (
+        <>
+          <p data-testid="export-done">
+            {done.count} {done.count === 1 ? 'photo' : 'photos'} exported
+          </p>
+          {done.notes.map((n) => (
+            <p key={n} className="note" data-testid="export-note">
+              {n}
+            </p>
+          ))}
+          {done.failed > 0 && (
+            <p className="error" data-testid="export-error">
+              {done.failed} couldn’t be exported. {done.error}
+            </p>
+          )}
+          <div className="actions">
+            {done.path && dir && (
+              <button onClick={() => window.picx.revealExport(done.path!)}>Show in folder</button>
+            )}
+            <button className="primary" onClick={props.onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      ) : progress ? (
+        <>
+          <p data-testid="batch-progress">
+            {progress.done + 1} of {progress.total}
+          </p>
+          <progress max={progress.total} value={progress.done} />
+          <div className="actions">
+            <button onClick={() => (stop.current = true)}>Stop</button>
+          </div>
+        </>
+      ) : done ? (
         <>
           <p data-testid="export-done">Saved as {done.path.split(/[\\/]/).pop()}</p>
           {done.note && (
@@ -155,6 +248,21 @@ export function ExportDialog(props: {
             </div>
           )}
           <label className="field">
+            Watermark
+            <select
+              data-testid="export-watermark"
+              value={mark}
+              onChange={(e) => setMark(e.target.value)}
+            >
+              <option value="">None</option>
+              {marks.map((w) => (
+                <option key={w.name} value={w.name}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
             Size
             <select
               data-testid="export-size"
@@ -187,25 +295,33 @@ export function ExportDialog(props: {
                   }
                 />
               </label>
-              <span>×</span>
-              <label>
-                Height
-                <input
-                  type="number"
-                  min={1}
-                  max={16384}
-                  value={exactH}
-                  onChange={(e) =>
-                    setExact({
-                      w: Math.max(
-                        1,
-                        Math.round(Math.max(1, Number(e.target.value) || 1) * props.aspect)
-                      )
-                    })
-                  }
-                />
-              </label>
-              <small className="muted">px; never larger than the original</small>
+              {shaped && <span>×</span>}
+              {shaped && (
+                <label>
+                  Height
+                  <input
+                    type="number"
+                    min={1}
+                    max={16384}
+                    value={exactH}
+                    onChange={(e) =>
+                      setExact({
+                        w: Math.max(
+                          1,
+                          Math.round(Math.max(1, Number(e.target.value) || 1) * aspect)
+                        )
+                      })
+                    }
+                  />
+                </label>
+              )}
+              <small className="muted">
+                {many
+                  ? 'px wide; the height follows each photo’s shape; never larger than the original'
+                  : shaped
+                    ? 'px; never larger than the original'
+                    : 'px wide; the height follows the photo’s shape; never larger than the original'}
+              </small>
             </div>
           )}
           {format !== 'png' && (
@@ -223,7 +339,7 @@ export function ExportDialog(props: {
           <div className="field">
             Save to
             <span className="dest" title={dir ?? undefined}>
-              {dir ?? 'Next to the original'}
+              {dir ?? (many ? 'Next to each original' : 'Next to the original')}
             </span>
             <button
               onClick={async () => {

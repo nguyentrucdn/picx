@@ -106,6 +106,8 @@ describe('trashMedia', () => {
       if (f.endsWith(join('models', 'store.ts'))) return false
       // models/aiTools.ts removes only enlarge's own `picx-enlarge-<hex>-{in,out}.png` temp files (guarded in removeOwnTemp).
       if (f.endsWith(join('models', 'aiTools.ts'))) return false
+      // library/watermarks.ts removes only its own `<sha256>.png` logos in <userData>/watermarks (guarded in removeOwnLogo).
+      if (f.endsWith(join('library', 'watermarks.ts'))) return false
       // quickTemp.ts removes only its own temporary folder (guarded in removeQuickTemp).
       if (f.endsWith(join('main', 'quickTemp.ts'))) return false
       return /\b(unlink|unlinkSync|rmSync|rmdir)\s*\(|\brm\s*\(/.test(src)

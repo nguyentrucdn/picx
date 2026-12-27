@@ -1457,7 +1457,7 @@ export function Editor(props: { item: MediaItem } | { clip: ClipItem }): React.J
       )}
       {exporting && src && item && (
         <ExportDialog
-          item={item}
+          items={[item]}
           params={params}
           aspect={
             src

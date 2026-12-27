@@ -44,6 +44,7 @@ import { lanAddress, PhoneSync } from './phone/sync'
 import { networkInterfaces } from 'os'
 import { FolderOverlapError, listFolders } from './library/folders'
 import { getById } from './library/media'
+import { watermarkRoute } from './library/watermarks'
 import { Places, namePlaces } from './places'
 import { TextReader } from './textReader'
 import { spawn } from 'child_process'
@@ -187,7 +188,7 @@ app.whenReady().then(async () => {
   textReader.on('progress', () => service?.changed())
   models.store.on('change', () => textReader?.kick())
   setTimeout(() => textReader?.kick(), 5000)
-  handlePicxProtocol(db, userData, tokens, quick, (id, original) => (original ? keeper.file(id) : keeper.shown(id)), models.routes)
+  handlePicxProtocol(db, userData, tokens, quick, (id, original) => (original ? keeper.file(id) : keeper.shown(id)), [...models.routes, watermarkRoute(join(userData, 'watermarks'))])
   analysis = new AnalysisService(db, engine, {
     autoEnabled: () => process.env.PICX_AUTO_ANALYSIS !== '0' && getSettings(db).autoAnalysis
   })
