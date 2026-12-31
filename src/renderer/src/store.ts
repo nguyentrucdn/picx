@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import type { ClipItem, MediaItem, MediaQuery } from '@shared/types'
+import type { ClipItem, MediaItem, MediaQuery, SortOrder } from '@shared/types'
 import { loadGroupSimilar, saveGroupSimilar } from './lib/groupPref'
+import { loadSort, saveSort } from './lib/sortPref'
 import { loadThumbSize, saveThumbSize } from './lib/thumbPref'
 
 export type View = 'library' | 'folders' | 'albums' | 'collections' | 'similar' | 'clipboard' | 'trash' | 'settings' | 'phone' | 'sync'
@@ -51,6 +52,8 @@ export interface AppState {
   setSearch(token: number | undefined): void
   /** Show one photo per group of similar photos (the best pick), or every photo. */
   setGroupSimilar(on: boolean): void
+  /** Order the grid; remembered, for albums apart from everything else. */
+  setSort(sort: SortOrder): void
   /** Thumbnail size in every grid. */
   thumbSize: number
   setThumbSize(n: number): void
@@ -65,11 +68,11 @@ export interface AppState {
 }
 
 /** The Library and album grids: one photo per group of similar photos, or every photo, as the user last chose. */
-const baseQuery = (): MediaQuery => ({ sort: 'taken_desc', stacks: loadGroupSimilar() })
+const baseQuery = (): MediaQuery => ({ sort: loadSort(), stacks: loadGroupSimilar() })
 
 /** A directory of a library folder in the grid: every item, no stacking, so the counts match the folder tree. */
 export const folderQuery = (folderId: number, dirPath: string, recursive = false): MediaQuery => ({
-  sort: 'taken_desc',
+  sort: loadSort(),
   stacks: false,
   folderId,
   dirPath,
@@ -118,7 +121,7 @@ export const useApp = create<AppState>((set) => ({
     ),
   phoneId: null,
   showPhone: (id) => set({ view: 'phone', phoneId: id, viewerIndex: null, reviewFrom: null }),
-  showGrid: (query, title, view = 'library') => set({ view, query: { ...baseQuery(), ...query }, title, selection: new Set() }),
+  showGrid: (query, title, view = 'library') => set({ view, query: { ...baseQuery(), sort: loadSort(query.albumId != null), ...query }, title, selection: new Set() }),
   // Changing the query clears the selection so actions never hit items the user can no longer see.
   // New words make the old words' content results meaningless.
   setQuery: (patch) => set((s) => ({ query: { ...s.query, ...('text' in patch ? { search: undefined } : {}), ...patch }, selection: new Set() })),
@@ -133,6 +136,11 @@ export const useApp = create<AppState>((set) => ({
     saveGroupSimilar(on)
     set((s) => ({ query: { ...s.query, stacks: on }, selection: new Set() }))
   },
+  setSort: (sort) =>
+    set((s) => {
+      saveSort(sort, s.query.albumId != null)
+      return { query: { ...s.query, sort }, selection: new Set() }
+    }),
   select: (ids, mode) =>
     set((s) => {
       if (mode === 'replace') return { selection: new Set(ids) }

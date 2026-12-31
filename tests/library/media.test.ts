@@ -3,6 +3,7 @@ import { addFolder } from '../../src/main/library/folders'
 import {
   countMedia, findRelinkCandidate, getDetail, listDirs, listMedia, locateMedia, mediaPosition, setFlag, setRating, setStatus, timeline
 } from '../../src/main/library/media'
+import type { SortOrder } from '../../src/shared/types'
 import { insert, memDb } from '../helpers/db'
 
 const q = { sort: 'taken_desc' as const }
@@ -22,6 +23,33 @@ describe('media queries', () => {
     expect(listMedia(db, q, 0, 10).map((m) => m.id)).toEqual([b, c, a])
     expect(listMedia(db, { sort: 'taken_asc' }, 0, 10).map((m) => m.id)).toEqual([a, c, b])
     expect(listMedia(db, q, 1, 1).map((m) => m.id)).toEqual([c])
+  })
+
+  test('sorted by name, size, rating and when added', () => {
+    const { db, fid } = setup()
+    const a = insert(db, fid, { name: 'b.jpg', size: 30, takenAt: 3 })
+    const b = insert(db, fid, { name: 'A.jpg', size: 10, takenAt: 2 })
+    const c = insert(db, fid, { name: 'c.jpg', size: 20, takenAt: 1 })
+    setRating(db, [c], 5)
+    const ids = (sort: SortOrder): number[] => listMedia(db, { sort }, 0, 10).map((m) => m.id)
+    expect(ids('name_asc')).toEqual([b, a, c])
+    expect(ids('name_desc')).toEqual([c, a, b])
+    expect(ids('size_desc')).toEqual([a, c, b])
+    expect(ids('size_asc')).toEqual([b, c, a])
+    expect(ids('rating_desc')).toEqual([c, a, b])
+    expect(ids('rating_asc')).toEqual([a, b, c])
+    expect(ids('added_desc')).toEqual([c, b, a])
+    expect(ids('added_asc')).toEqual([a, b, c])
+    expect(ids('album')).toEqual([a, b, c]) // not in an album: newest first
+    expect(mediaPosition(db, { sort: 'name_asc' }, c)).toBe(2)
+  })
+
+  test('only a list by date is split into months', () => {
+    const { db, fid } = setup()
+    expect(timeline(db, { sort: 'name_asc' })).toEqual([])
+    insert(db, fid, { takenAt: new Date(2026, 10, 3).getTime() })
+    insert(db, fid, { takenAt: new Date(2026, 11, 3).getTime() })
+    expect(timeline(db, { sort: 'name_asc' })).toEqual([{ key: '', count: 2 }])
   })
 
   test('filters by kind, rating, flag and text', () => {

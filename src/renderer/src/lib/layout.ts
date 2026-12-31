@@ -10,13 +10,13 @@ export function monthLabel(key: string, locale = 'en-US'): string {
   return new Date(Number(m[1]), Number(m[2]) - 1, 1).toLocaleString(locale, { month: 'long', year: 'numeric' })
 }
 
-/** Lay out timeline buckets as header rows and rows of `columns` cells, in query order. */
+/** Lay out timeline buckets as header rows and rows of `columns` cells, in query order; a bucket without a key has no header. */
 export function buildRows(buckets: TimelineBucket[], columns: number, headers = true, locale = 'en-US'): Row[] {
   const cols = Math.max(1, Math.floor(columns))
   const rows: Row[] = []
   let index = 0
   for (const b of buckets) {
-    if (headers) rows.push({ type: 'header', key: b.key, label: b.label ?? monthLabel(b.key, locale) })
+    if (headers && b.key) rows.push({ type: 'header', key: b.key, label: b.label ?? monthLabel(b.key, locale) })
     for (let i = 0; i < b.count; i += cols) {
       rows.push({ type: 'cells', startIndex: index + i, count: Math.min(cols, b.count - i) })
     }

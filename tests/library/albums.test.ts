@@ -38,7 +38,8 @@ describe('albums', () => {
     addToAlbum(db, a.id, [ids[2], ids[0]])
     addToAlbum(db, a.id, [ids[0], ids[1]])
     expect(countMedia(db, { sort: 'taken_desc', albumId: a.id })).toBe(3)
-    expect(listMedia(db, { sort: 'taken_desc', albumId: a.id }, 0, 10).map((m) => m.id)).toEqual([ids[2], ids[0], ids[1]])
+    expect(listMedia(db, { sort: 'album', albumId: a.id }, 0, 10).map((m) => m.id)).toEqual([ids[2], ids[0], ids[1]])
+    expect(listMedia(db, { sort: 'added_asc', albumId: a.id }, 0, 10).map((m) => m.id)).toEqual(ids)
   })
 
   test('removing from an album and deleting an album keep the media', () => {
@@ -46,7 +47,7 @@ describe('albums', () => {
     const a = createAlbum(db, 'A')
     addToAlbum(db, a.id, ids)
     removeFromAlbum(db, a.id, [ids[1]])
-    expect(listMedia(db, { sort: 'taken_desc', albumId: a.id }, 0, 10).map((m) => m.id)).toEqual([ids[0], ids[2]])
+    expect(listMedia(db, { sort: 'album', albumId: a.id }, 0, 10).map((m) => m.id)).toEqual([ids[0], ids[2]])
     deleteAlbum(db, a.id)
     expect(listAlbums(db)).toEqual([])
     expect(countMedia(db, { sort: 'taken_desc' })).toBe(3)

@@ -8,6 +8,7 @@ import { useApp } from '../store'
 import { SaveSearch } from './SaveSearch'
 import { SearchBar } from './SearchBar'
 import { SelectionActions } from './SelectionActions'
+import { SortMenu } from './SortMenu'
 import { TimelineGrid } from './TimelineGrid'
 import { Viewer } from './Viewer'
 
@@ -26,7 +27,7 @@ export function LibraryView(props: {
   const viewerSeq = useApp((s) => s.viewerTarget?.seq)
   const qKey = JSON.stringify(query)
   const content = useContentSearch()
-  const headers = query.albumId == null || query.search != null
+  const headers = query.sort !== 'album' || query.search != null
   const pages = useMemo(() => new MediaPages(query), [qKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [lastViewed, setLastViewed] = useState<number | null>(null)
 
@@ -100,6 +101,7 @@ export function LibraryView(props: {
             Group similar photos
           </label>
         )}
+        <SortMenu />
         <div className="spacer" />
         <SelectionActions>{props.toolbarExtra}</SelectionActions>
         <SearchBar />

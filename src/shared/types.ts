@@ -45,6 +45,9 @@ export interface MediaDetail extends MediaItem {
   companions: { path: string; role: CompanionRole }[]
 }
 
+/** Orders for a list of photos; 'album' is the album's own order. */
+export type SortOrder = `${'taken' | 'added' | 'name' | 'size' | 'rating'}_${'asc' | 'desc'}` | 'album'
+
 export interface MediaQuery {
   text?: string
   kind?: MediaKind
@@ -73,7 +76,8 @@ export interface MediaQuery {
   camera?: string
   /** Only photos with saved edits. */
   edited?: boolean
-  sort: 'taken_desc' | 'taken_asc'
+  /** Within the sections of a search, when it has them. */
+  sort: SortOrder
   /** Collapse similar-photo groups to their best photo. */
   stacks?: boolean
 }

@@ -243,6 +243,6 @@ describe('searching for a person', () => {
     namePerson(db, anna, 'Anna')
     const al = createAlbum(db, 'x').id
     addToAlbum(db, al, [p[2], p[0], p[8]])
-    expect(ids({ text: 'anna', albumId: al })).toEqual([p[2], p[0]])
+    expect(ids({ sort: 'album', text: 'anna', albumId: al })).toEqual([p[2], p[0]])
   })
 })

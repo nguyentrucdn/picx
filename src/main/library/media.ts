@@ -1,5 +1,5 @@
 import type {
-  CompanionRole, Flag, MediaDetail, MediaItem, MediaKind, MediaQuery, MediaStatus, ThumbState, TimelineBucket
+  CompanionRole, Flag, MediaDetail, MediaItem, MediaKind, MediaQuery, SortOrder, MediaStatus, ThumbState, TimelineBucket
 } from '@shared/types'
 import type { Db } from '../db/db'
 import { foldText, searchText } from '../db/schema'
@@ -337,19 +337,37 @@ function where(db: Db, q: MediaQuery): { sql: string; params: SqlValue[]; join: 
   return { sql: conds.join(' AND '), params, join }
 }
 
+// Ids only grow, so they tell the order photos were added in (indexed_at changes when a file does).
+const SORTS: Record<SortOrder, string> = {
+  taken_desc: 'm.taken_at DESC, m.id DESC',
+  taken_asc: 'm.taken_at ASC, m.id ASC',
+  added_desc: 'm.id DESC',
+  added_asc: 'm.id ASC',
+  name_asc: 'm.name COLLATE NOCASE ASC, m.id ASC',
+  name_desc: 'm.name COLLATE NOCASE DESC, m.id DESC',
+  size_desc: 'm.size DESC, m.id DESC',
+  size_asc: 'm.size ASC, m.id ASC',
+  rating_desc: 'm.rating DESC, m.taken_at DESC, m.id DESC',
+  rating_asc: 'm.rating ASC, m.taken_at DESC, m.id DESC',
+  album: 'ai.position ASC, m.id ASC'
+}
+
+/** The order asked for; an album's own order only makes sense in an album. */
+const sortOf = (q: MediaQuery): SortOrder => (q.sort in SORTS && (q.sort !== 'album' || q.albumId != null) ? q.sort : 'taken_desc')
+
 function orderBy(db: Db, q: MediaQuery): { sql: string; params: SqlValue[] } {
-  const date = q.sort === 'taken_asc' ? 'm.taken_at ASC, m.id ASC' : 'm.taken_at DESC, m.id DESC'
+  const sort = sortOf(q)
   const t = textMatch(db, q)
-  // People called this, name matches, places and words in photos, each by date; then content matches, best first.
-  if (t && (t.score || q.albumId == null)) {
+  // People called this, name matches, places and words in photos, each in the order asked for; then content matches, best first.
+  if (t && (t.score || sort !== 'album')) {
     const people = t.people.map((p, i) => `WHEN ${p.sql} THEN ${-1e9 + i}`).join(' ')
     const rank = `WHEN ${t.name.sql} THEN -1e8 WHEN ${t.place.sql} THEN -1e7 WHEN ${t.words.sql} THEN -1e6`
     return {
-      sql: `CASE ${people} ${rank} ELSE -(${t.score ?? 0}) END, ${date}`,
+      sql: `CASE ${people} ${rank} ELSE -(${t.score ?? 0}) END, ${SORTS[sort]}`,
       params: [...t.name.params, ...t.place.params, ...t.words.params]
     }
   }
-  return { sql: q.albumId != null ? 'ai.position ASC, m.id ASC' : date, params: [] }
+  return { sql: SORTS[sort], params: [] }
 }
 
 const FROM = 'FROM media m JOIN folders f ON f.id = m.folder_id LEFT JOIN group_members gmx ON gmx.media_id = m.id'
@@ -423,7 +441,13 @@ export function timeline(db: Db, q: MediaQuery): TimelineBucket[] {
       return n ? [{ key, label: `${title} (${n.toLocaleString('en-US')})`, count: n }] : []
     })
   }
-  const dir = q.sort === 'taken_asc' ? 'ASC' : 'DESC'
+  const sort = sortOf(q)
+  // months only make sense by date: otherwise one section without a heading
+  if (sort !== 'taken_asc' && sort !== 'taken_desc') {
+    const count = countMedia(db, q)
+    return count ? [{ key: '', count }] : []
+  }
+  const dir = sort === 'taken_asc' ? 'ASC' : 'DESC'
   return db
     .prepare(
       `SELECT strftime('%Y-%m', m.taken_at / 1000, 'unixepoch', 'localtime') AS key, count(*) AS count

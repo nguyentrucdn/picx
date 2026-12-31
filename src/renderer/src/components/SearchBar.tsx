@@ -36,8 +36,7 @@ export function SearchBar(): React.JSX.Element {
   }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const active =
-    [query.kind, query.minRating, query.flag, query.dateFrom, query.dateTo, query.camera, query.edited].filter((v) => v != null).length +
-    (query.sort === 'taken_asc' ? 1 : 0)
+    [query.kind, query.minRating, query.flag, query.dateFrom, query.dateTo, query.camera, query.edited].filter((v) => v != null).length
 
   return (
     <div className="searchbar">
@@ -108,16 +107,9 @@ export function SearchBar(): React.JSX.Element {
             To
             <input type="date" value={toDay(query.dateTo)} onChange={(e) => setQuery({ dateTo: fromDay(e.target.value, true) })} />
           </label>
-          <label>
-            Order
-            <select value={query.sort} onChange={(e) => setQuery({ sort: e.target.value as 'taken_desc' | 'taken_asc' })}>
-              <option value="taken_desc">Newest first</option>
-              <option value="taken_asc">Oldest first</option>
-            </select>
-          </label>
           <button
             className="ghost"
-            onClick={() => setQuery({ kind: undefined, minRating: undefined, flag: undefined, edited: undefined, camera: undefined, dateFrom: undefined, dateTo: undefined, sort: 'taken_desc' })}
+            onClick={() => setQuery({ kind: undefined, minRating: undefined, flag: undefined, edited: undefined, camera: undefined, dateFrom: undefined, dateTo: undefined })}
           >
             Clear
           </button>

@@ -126,8 +126,9 @@ dialog.confirm p { color: var(--text-2); line-height: 1.5; }
 .info h4 { margin: 18px 0 6px; font-size: 12px; color: var(--text-2); }
 .info ul { margin: 0; padding-left: 16px; color: var(--text-2); font-size: 12px; }
 
-.searchbar { display: flex; gap: 6px; position: relative; }
-.searchbar input[type='search'] { width: 300px; }
+/* Gives way before the toolbar wraps; on a second row it stays right, so its Filters popup is clear of the first photos. */
+.searchbar { display: flex; gap: 6px; position: relative; flex: 1000 1 190px; max-width: 380px; margin-left: auto; }
+.searchbar input[type='search'] { flex: 1; min-width: 0; }
 .search-note { padding: 0 16px 8px; font-size: 12px; color: var(--text-3); }
 .grid-header .save-search { margin-left: 12px; font-weight: 400; display: inline-flex; align-items: center; gap: 6px; }
 .grid-header form.save-search { margin-bottom: -5px; }
